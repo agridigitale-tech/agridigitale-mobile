@@ -48,3 +48,12 @@ connectDB().then(() => {
     console.log(` IP détectée automatiquement : ${localIp}`);
   });
 });
+
+// Blindage anti-crash serveur : capture les erreurs asynchrones et exceptions non interceptées
+process.on('uncaughtException', (err) => {
+  console.error('[CRITICAL-SHIELD] Uncaught Exception:', err.message, err.stack);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[CRITICAL-SHIELD] Unhandled Rejection:', reason);
+});

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../core/constants.dart';
 import '../../core/design/app_colors.dart';
 import '../../data/marches_data.dart';
 import '../../services/prix_produits_service.dart';
@@ -206,7 +207,7 @@ class _AdminPrixScreenState extends State<AdminPrixScreen>
                 Builder(
                   builder: (_) {
                     final displayUrl = imageSelectionnee.startsWith('/uploads/')
-                        ? 'https://agridigitale-mobile.onrender.com$imageSelectionnee'
+                        ? '${AppConstants.serverOrigin}$imageSelectionnee'
                         : imageSelectionnee;
                     return Container(
                       width: 60,

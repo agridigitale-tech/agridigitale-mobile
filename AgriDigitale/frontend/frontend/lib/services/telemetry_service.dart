@@ -6,7 +6,9 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math';
 import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
 
@@ -16,7 +18,10 @@ class TelemetryService with WidgetsBindingObserver {
   TelemetryService._internal();
 
   static const String _kKeyDeviceId = 'analytics_device_id_v1';
+  static const String _kKeyInstalle = 'analytics_installe_v2';
+  static const _canalAppareil = MethodChannel('agridigitale/appareil');
   String? _cachedDeviceId;
+  Map<String, dynamic>? _infosCache;
   final _dio = ApiClient().dio;
 
   // File d'attente d'événements pour envoi groupé ou asynchrone non-bloquant
@@ -57,12 +62,43 @@ class TelemetryService with WidgetsBindingObserver {
     ].join('-');
   }
 
-  /// Récupère ou génère l'identifiant anonyme unique du téléphone
+  /// Marque, modèle, version OS/app (+ androidId) sans permission ni dépendance.
+  Future<Map<String, dynamic>> _infosAppareil() async {
+    if (_infosCache != null) return _infosCache!;
+    final infos = <String, dynamic>{};
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final r = await _canalAppareil.invokeMethod<Map>('infos');
+        if (r != null) infos.addAll(Map<String, dynamic>.from(r));
+      } else if (!kIsWeb && Platform.isIOS) {
+        infos['marque'] = 'Apple';
+        infos['versionOs'] = 'iOS ${Platform.operatingSystemVersion}';
+      }
+    } catch (_) {}
+    return _infosCache = infos;
+  }
+
+  /// Identifiant du téléphone, stable après désinstallation/réinstallation :
+  /// Android = ANDROID_ID, iOS = UUID gardé dans le trousseau (survit à la
+  /// désinstallation), web = UUID local.
   Future<String> getDeviceId() async {
     if (_cachedDeviceId != null) return _cachedDeviceId!;
     try {
       final prefs = await SharedPreferences.getInstance();
-      var id = prefs.getString(_kKeyDeviceId);
+      final ancien = prefs.getString(_kKeyDeviceId);
+      String? id;
+      final androidId = (await _infosAppareil())['androidId'];
+      if (androidId is String && androidId.isNotEmpty) {
+        id = 'and-$androidId';
+      } else if (!kIsWeb && Platform.isIOS) {
+        const trousseau = FlutterSecureStorage();
+        id = await trousseau.read(key: _kKeyDeviceId);
+        if (id == null || id.isEmpty) {
+          id = ancien ?? _genererUuidV4();
+          await trousseau.write(key: _kKeyDeviceId, value: id);
+        }
+      }
+      id ??= ancien;
       if (id == null || id.isEmpty) {
         id = _genererUuidV4();
         await prefs.setString(_kKeyDeviceId, id);
@@ -176,11 +212,27 @@ class TelemetryService with WidgetsBindingObserver {
   }
 
   /// Événement d'ouverture de l'application
+  /// Seul événement qui porte le profil de l'appareil (inutile de le répéter).
   Future<void> trackAppOpen({String premierEcran = 'home'}) async {
+    String? ancienId;
+    var nouvelleInstallation = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // Ancien UUID aléatoire (versions précédentes) : le serveur le fusionne
+      ancienId = prefs.getString(_kKeyDeviceId);
+      // Préférences vides = l'app vient d'être (ré)installée
+      nouvelleInstallation = !prefs.containsKey(_kKeyInstalle) && ancienId == null;
+      await prefs.setBool(_kKeyInstalle, true);
+    } catch (_) {}
+    final devId = await getDeviceId();
+    final infos = Map<String, dynamic>.from(await _infosAppareil())..remove('androidId');
     _ajouterEvenement({
       'typeEvenement': 'app_open',
       'premierEcran': premierEcran,
       'ecran': premierEcran,
+      ...infos,
+      if (nouvelleInstallation) 'nouvelleInstallation': true,
+      if (ancienId != null && ancienId != devId) 'ancienDeviceId': ancienId,
     });
   }
 

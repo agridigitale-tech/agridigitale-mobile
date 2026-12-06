@@ -2,6 +2,7 @@
 // Centralise l'URL du backend, le token JWT et les intercepteurs (logs + auth).
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'constants.dart';
 
 class ApiClient {
   static final ApiClient _instance = ApiClient._internal();
@@ -10,10 +11,8 @@ class ApiClient {
   late final Dio dio;
   String? _token;
 
-  // URL du backend Render officiel
-  static String get baseUrl {
-    return 'https://agridigitale-mobile.onrender.com/api';
-  }
+  // URL du backend résolue dynamiquement depuis la clé obfusquée
+  static String get baseUrl => AppConstants.baseUrl;
 
 
 

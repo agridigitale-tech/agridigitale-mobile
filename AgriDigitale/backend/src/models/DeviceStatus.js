@@ -29,6 +29,14 @@ const deviceStatusSchema = new mongoose.Schema({
     enum: ['android', 'ios', 'web', 'inconnu'],
     default: 'inconnu',
   },
+  // Profil matériel, envoyé seulement à l'ouverture de l'app (pas à chaque événement)
+  marque: { type: String, default: null },
+  modele: { type: String, default: null },
+  versionOs: { type: String, default: null }, // ex: "Android 13 (SDK 33)" / "iOS 17.2"
+  versionApp: { type: String, default: null },
+  // Réinstallations détectées sur le même téléphone (identifiant stable)
+  reinstallations: { type: Number, default: 0 },
+  derniereReinstallation: { type: Date, default: null },
   ecranActif: {
     type: String,
     default: 'home', // 'home', 'meteo', 'tv', 'jeux', 'favoris', 'parametres', 'article', 'autre'

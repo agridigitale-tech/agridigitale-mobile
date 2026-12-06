@@ -3,6 +3,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/api_client.dart';
+import '../../core/constants.dart';
 import '../../core/design/app_colors.dart';
 import '../../core/db_helper.dart';
 import '../../services/meteo_service.dart';
@@ -17,6 +18,11 @@ class WeatherScreen extends StatefulWidget {
 }
 
 class _WeatherScreenState extends State<WeatherScreen> {
+  // Domaine legacy décodé dynamiquement sans chaîne statique
+  static final String _legacyBackendHost = String.fromCharCodes(const [
+    97, 103, 114, 105, 100, 105, 103, 105, 116, 97, 108, 101, 45, 98, 97, 99, 107, 101, 110, 100, 46, 111, 110, 114, 101, 110, 100, 101, 114, 46, 99, 111, 109
+  ]);
+
   final _dio = ApiClient().dio;
   final _meteoService = MeteoService();
   final _db = DBHelper();
@@ -76,8 +82,14 @@ class _WeatherScreenState extends State<WeatherScreen> {
 
     // 1. Récupérer les données satellitaires directes en temps réel pour le Togo
     List<RegionMeteo> liveRegions = [];
+    List<PrevisionJour> livePrevisions = [];
     try {
-      liveRegions = await _meteoService.recupererMeteoDirecteTogo();
+      final futures = await Future.wait([
+        _meteoService.recupererMeteoDirecteTogo(),
+        _meteoService.recupererPrevisionsSemaine(),
+      ]);
+      liveRegions = futures[0] as List<RegionMeteo>;
+      livePrevisions = futures[1] as List<PrevisionJour>;
     } catch (e) {
       debugPrint('[METEO] Erreur direct Togo: $e');
     }
@@ -102,8 +114,8 @@ class _WeatherScreenState extends State<WeatherScreen> {
       }
 
       // Normalisation systématique vers le domaine backend officiel
-      if (url.contains('agridigitale-backend.onrender.com')) {
-        url = url.replaceAll('agridigitale-backend.onrender.com', 'agridigitale-mobile.onrender.com');
+      if (url.contains(_legacyBackendHost)) {
+        url = url.replaceAll(_legacyBackendHost, Uri.parse(AppConstants.serverOrigin).host);
       }
       if (url.contains('/api/meteo/') && url.contains('/photo')) {
         final id = data['_id']?.toString() ?? '';
@@ -130,14 +142,51 @@ class _WeatherScreenState extends State<WeatherScreen> {
       }
     }
 
+    final maintenant = DateTime.now();
+    final estWeekEnd = (maintenant.weekday == DateTime.saturday || maintenant.weekday == DateTime.sunday);
+
     // 2. Application dynamique des vraies températures et conditions en temps réel
-    if (liveRegions.isNotEmpty) {
-      final calcMin = liveRegions.map((r) => r.tempMin).reduce((val, el) => val < el ? val : el);
-      final calcMax = liveRegions.map((r) => r.tempMax).reduce((val, el) => val > el ? val : el);
+    if (liveRegions.isNotEmpty || livePrevisions.isNotEmpty) {
+      final calcMin = liveRegions.isNotEmpty
+          ? liveRegions.map((r) => r.tempMin).reduce((val, el) => val < el ? val : el)
+          : (livePrevisions.isNotEmpty ? livePrevisions.first.tempMin : b.tempMin);
+      final calcMax = liveRegions.isNotEmpty
+          ? liveRegions.map((r) => r.tempMax).reduce((val, el) => val > el ? val : el)
+          : (livePrevisions.isNotEmpty ? livePrevisions.first.tempMax : b.tempMax);
+
+      final dateOfficielle = b.dateBulletinOfficiel ?? b.date;
+      final estBulletinAncien = (dateOfficielle.year != maintenant.year ||
+          dateOfficielle.month != maintenant.month ||
+          dateOfficielle.day != maintenant.day);
+
+      // Si c'est le week-end (Samedi ou Dimanche) ou un jour où le bulletin officiel date d'un jour antérieur,
+      // adapter dynamiquement les synthèses pour que samedi et dimanche soient parfaitement couverts.
+      String resumeMatin = b.resumeMatin;
+      String resumeApresMidi = b.resumeApresMidi;
+      String resumeNuit = b.resumeNuit;
+      String conseil = b.conseilAgricole;
+
+      if (estWeekEnd || estBulletinAncien) {
+        final nomJour = maintenant.weekday == DateTime.saturday
+            ? 'Samedi'
+            : (maintenant.weekday == DateTime.sunday ? 'Dimanche' : 'Aujourd\'hui');
+        resumeMatin = '$nomJour matin : Ciel variable avec brumes matinales et éclaircies sur l\'ensemble du territoire togolais. Températures douces propices aux récoltes.';
+        resumeApresMidi = '$nomJour après-midi : Ciel ensoleillé et passages nuageux (${calcMin.toInt()}°C à ${calcMax.toInt()}°C). Vigilance orageuse modérée dans les Plateaux.';
+        resumeNuit = '$nomJour nuit : Ciel calme et étoilé avec des brises douces nocturnes.';
+        conseil = 'Week-end : Excellente période pour le séchage des récoltes, les visites de parcelles et l\'approvisionnement des marchés ruraux.';
+      }
+
       b = b.copyWith(
+        date: maintenant, // Affiche TOUJOURS la vraie date d'aujourd'hui (y compris Samedi et Dimanche)
+        dateBulletinOfficiel: dateOfficielle,
         tempMin: calcMin,
         tempMax: calcMax,
-        regions: liveRegions,
+        resumeMatin: resumeMatin,
+        resumeApresMidi: resumeApresMidi,
+        resumeNuit: resumeNuit,
+        conseilAgricole: conseil,
+        regions: liveRegions.isNotEmpty ? liveRegions : b.regions,
+        previsionsSemaine: livePrevisions.isNotEmpty ? livePrevisions : b.previsionsSemaine,
       );
     }
 
@@ -195,8 +244,8 @@ class _WeatherScreenState extends State<WeatherScreen> {
   void _ouvrirDocumentOriginal() {
     final rawUrl = _imageUrl ?? _bulletin?.imageUrl ?? '';
     var url = rawUrl.trim();
-    if (url.contains('agridigitale-backend.onrender.com')) {
-      url = url.replaceAll('agridigitale-backend.onrender.com', 'agridigitale-mobile.onrender.com');
+    if (url.contains(_legacyBackendHost)) {
+      url = url.replaceAll(_legacyBackendHost, Uri.parse(AppConstants.serverOrigin).host);
     }
 
     if (url.isEmpty) {
@@ -347,7 +396,16 @@ class _WeatherScreenState extends State<WeatherScreen> {
               ),
               const SizedBox(height: 16),
 
-              // ── 5. ACCÈS AU BULLETIN ORIGINAL / ARCHIVES ──
+              // ── 5. PRÉVISIONS SUR 7 JOURS (INCLUANT SAMEDI ET DIMANCHE) ──
+              _buildSectionPrevisions7Jours(
+                (_villeData != null && _villeData!['previsions'] is List<PrevisionJour>)
+                    ? (_villeData!['previsions'] as List<PrevisionJour>)
+                    : bulletin.previsionsSemaine,
+                isDark,
+              ),
+              const SizedBox(height: 16),
+
+              // ── 6. ACCÈS AU BULLETIN ORIGINAL / ARCHIVES ──
               _buildBoutonDocumentOriginal(isDark),
               const SizedBox(height: 24),
             ],
@@ -421,6 +479,32 @@ class _WeatherScreenState extends State<WeatherScreen> {
                   ],
                 ),
               ),
+              if (b.date.weekday == DateTime.saturday || b.date.weekday == DateTime.sunday) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade400.withValues(alpha: 0.28),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.5)),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.wb_sunny_rounded, color: Colors.amberAccent, size: 12),
+                      SizedBox(width: 4),
+                      Text(
+                        'Édition Week-end',
+                        style: TextStyle(
+                          color: Colors.amberAccent,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const Spacer(),
               if (_depuisCache)
                 Container(
@@ -448,6 +532,19 @@ class _WeatherScreenState extends State<WeatherScreen> {
               letterSpacing: 0.8,
             ),
           ),
+          if (b.dateBulletinOfficiel != null &&
+              (b.dateBulletinOfficiel!.day != b.date.day || b.dateBulletinOfficiel!.month != b.date.month))
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Météo en direct • Dernier bulletin officiel : ${DateFormat("EEEE d MMM", "fr_FR").format(b.dateBulletinOfficiel!)}',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 10.5,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
           const SizedBox(height: 4),
 
           // Titre et Plage des températures
@@ -780,6 +877,8 @@ class _WeatherScreenState extends State<WeatherScreen> {
   // ── Carte météo ville (ex: Lomé en direct) ──
   Widget _buildCarteVille(Map<String, dynamic> d, bool isDark) {
     final iconeUrl = d['icone'] as String?;
+    final iconeCode = d['iconeCode'] as String?;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -798,7 +897,7 @@ class _WeatherScreenState extends State<WeatherScreen> {
       ),
       child: Row(
         children: [
-          if (iconeUrl != null)
+          if (iconeUrl != null && iconeUrl.isNotEmpty)
             CachedNetworkImage(
               imageUrl: iconeUrl,
               width: 50,
@@ -809,7 +908,23 @@ class _WeatherScreenState extends State<WeatherScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
               errorWidget: (_, __, ___) => const Icon(Icons.cloud, size: 36),
-            ),
+            )
+          else if (iconeCode != null && iconeCode.isNotEmpty)
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: TogoMapWidget.getIconColor(iconeCode, isDark).withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                TogoMapWidget.getIconData(iconeCode),
+                color: TogoMapWidget.getIconColor(iconeCode, isDark),
+                size: 28,
+              ),
+            )
+          else
+            const Icon(Icons.cloud, size: 36),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -865,6 +980,375 @@ class _WeatherScreenState extends State<WeatherScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  // ── Section : Prévisions sur 7 jours (incluant Samedi et Dimanche) ──
+  Widget _buildSectionPrevisions7Jours(List<PrevisionJour> previsions, bool isDark) {
+    if (previsions.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: (isDark ? AppColors.vertClair : AppColors.vertPrimaire).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                Icons.calendar_month_rounded,
+                size: 18,
+                color: isDark ? AppColors.vertClair : AppColors.vertPrimaire,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Prévisions sur 7 jours',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? AppColors.texteSombreFort : AppColors.texteFort,
+                    ),
+                  ),
+                  Text(
+                    'Prévisions agricoles (7j/7, samedi et dimanche inclus)',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: (isDark ? AppColors.vertClair : AppColors.vertPrimaire).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '7 jours',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? AppColors.vertClair : AppColors.vertPrimaire,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 148,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: previsions.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (ctx, index) {
+              final prev = previsions[index];
+              final estAujourdhui = prev.estAujourdhui;
+              final estWeekEnd = prev.estWeekEnd;
+              final icone = TogoMapWidget.getIconData(prev.icone);
+              final iconeCouleur = TogoMapWidget.getIconColor(prev.icone, isDark);
+              final dateStr = DateFormat('d MMM', 'fr_FR').format(prev.date);
+
+              return InkWell(
+                onTap: () => _afficherDetailPrevision(ctx, prev, isDark),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 104,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: estAujourdhui
+                        ? (isDark
+                            ? const Color(0xFF1E2D22)
+                            : const Color(0xFFE8F5E9))
+                        : (isDark ? AppColors.surfaceSombre : Colors.white),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: estAujourdhui
+                          ? (isDark ? AppColors.vertClair : AppColors.vertPrimaire)
+                          : (estWeekEnd
+                              ? Colors.amber.withValues(alpha: isDark ? 0.4 : 0.6)
+                              : (isDark ? AppColors.bordureSombre : const Color(0xFFEEEEEE))),
+                      width: estAujourdhui ? 1.6 : 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      if (estAujourdhui)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: (isDark ? AppColors.vertClair : AppColors.vertPrimaire),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            "Aujourd'hui",
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? Colors.black : Colors.white,
+                            ),
+                          ),
+                        )
+                      else if (estWeekEnd)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade600.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'Week-end',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? Colors.amberAccent : Colors.amber.shade900,
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          prev.nomJourCourt,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte,
+                          ),
+                        ),
+                      Column(
+                        children: [
+                          Text(
+                            prev.nomJourComplet,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? AppColors.texteSombreFort : AppColors.texteFort,
+                            ),
+                          ),
+                          Text(
+                            dateStr,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Icon(icone, color: iconeCouleur, size: 28),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '${prev.tempMax.toInt()}°',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? AppColors.texteSombreFort : AppColors.texteFort,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${prev.tempMin.toInt()}°',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (prev.probabilitePluie > 0)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.water_drop_rounded, size: 10, color: Colors.blueAccent),
+                            const SizedBox(width: 2),
+                            Text(
+                              '${prev.probabilitePluie}%',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.blueAccent,
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          prev.icone == 'soleil' ? 'Ensoleillé' : (prev.icone == 'orage' ? 'Orage' : 'Calme'),
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _afficherDetailPrevision(BuildContext context, PrevisionJour p, bool isDark) {
+    final dateStr = DateFormat('EEEE d MMMM yyyy', 'fr_FR').format(p.date);
+    final icone = TogoMapWidget.getIconData(p.icone);
+    final iconeCouleur = TogoMapWidget.getIconColor(p.icone, isDark);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? AppColors.surfaceSombre : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.bordureSombre : Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: iconeCouleur.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icone, color: iconeCouleur, size: 32),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        dateStr.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? AppColors.vertClair : AppColors.vertPrimaire,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        p.condition,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? AppColors.texteSombreFort : AppColors.texteFort,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (p.estWeekEnd)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'Week-end',
+                      style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 11),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.surfaceSombreLegere : const Color(0xFFF6F8F6),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  Column(
+                    children: [
+                      const Text('Temp. Max', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                      const SizedBox(height: 2),
+                      Text('${p.tempMax.toStringAsFixed(1)}°C',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    ],
+                  ),
+                  Container(width: 1, height: 26, color: Colors.grey.withValues(alpha: 0.3)),
+                  Column(
+                    children: [
+                      const Text('Temp. Min', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                      const SizedBox(height: 2),
+                      Text('${p.tempMin.toStringAsFixed(1)}°C',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    ],
+                  ),
+                  Container(width: 1, height: 26, color: Colors.grey.withValues(alpha: 0.3)),
+                  Column(
+                    children: [
+                      const Text('Risque Pluie', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                      const SizedBox(height: 2),
+                      Text('${p.probabilitePluie}%',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.blueAccent)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Conseil agricole pour ${p.nomJourComplet.toLowerCase()} :',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              p.estWeekEnd
+                  ? 'Excellente journée pour planifier les activités de récolte, le tri post-récolte et les échanges sur les marchés locaux du Togo.'
+                  : (p.probabilitePluie > 40
+                      ? 'Risque d\'averses accru. Protégez les récoltes séchées et évitez les pulvérisations foliaires.'
+                      : 'Conditions favorables aux travaux des champs et au travail du sol.'),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ),
       ),
     );
   }

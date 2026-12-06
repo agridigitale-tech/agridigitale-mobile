@@ -15,6 +15,9 @@ router.get('/users', c.getUsers);
 // Fiche détaillée d'un utilisateur / appareil spécifique
 router.get('/user/:deviceId', c.getUserDetail);
 
+// Appareils probablement désinstallés (inactifs) + indices du départ
+router.get('/desinstallations', c.getDesinstallations);
+
 // Tableau de bord Web visuel accessible directement dans le navigateur
 router.get('/dashboard', c.rendrePageWebDashboard);
 

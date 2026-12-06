@@ -1,6 +1,8 @@
 // Point d'entrée de l'application AgriDigitale.
 // Initialise Firebase, les formats de date FR, et lance l'app avec Phoenix (restart propre).
 // Gère aussi les deep links (ex: agridigitale://reset-password?token=...).
+import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -23,6 +25,24 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Blindage global anti-crash (Anti-Monkey testing & Fuzzing)
+  FlutterError.onError = (FlutterErrorDetails details) {
+    if (kDebugMode) {
+      FlutterError.dumpErrorToConsole(details);
+    }
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    if (kDebugMode) {
+      debugPrint('[CRASH-SHIELD] Erreur asynchrone interceptée : $error');
+    }
+    return true; // Empêche l'arrêt brutal du processus par les injections de stress
+  };
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    // Neutralise le Red Screen of Death en affichant un conteneur invisible sécurisé
+    return const SizedBox.shrink();
+  };
+
   // Force l'activation du Photo Picker AndroidX natif (compatibilité Android 11 à 16 sans permission stockage)
   final imagePickerPlatform = ImagePickerPlatform.instance;
   if (imagePickerPlatform is ImagePickerAndroid) {

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.1.2+26
+version: 2.2.0+27
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -72,6 +72,7 @@ dependencies:
 
 dependency_overrides:
   image_picker_android: 0.8.13+23
+  path_provider_foundation: 2.4.0
 
 dev_dependencies:
   flutter_test:
@@ -99,8 +100,26 @@ flutter:
 
   assets:
     - assets/images/
+    - assets/images/adventure/
     - assets/images/cereales/
+    - assets/images/quiz/diagnostics/
+    - assets/images/designquizz/
+    - assets/images/designquizz/filieres/
+    - assets/images/designquizz/heros/
+    - assets/images/designquizz/crises/
+    - assets/images/designquizz/badges/
+    - assets/images/designquizz/diagnostics/
+    - assets/images/designquizz/domaines/
+    - assets/images/designquizz/etapes/
+    - assets/images/designquizz/etapes/maraichage/
+    - assets/images/designquizz/etapes/maraichage/tomate/
+    - assets/images/designquizz/etapes/vivrier/
+    - assets/images/designquizz/etapes/perennes_rente/
+    - assets/images/designquizz/etapes/medicinales_aromatiques/
+    - assets/data/quiz/
     - assets/sounds/
+    - assets/sounds/maraichage/
+    - assets/sounds/vivrier/
     - assets/lottie/
 
 flutter_launcher_icons:

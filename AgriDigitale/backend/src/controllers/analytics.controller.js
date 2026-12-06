@@ -16,6 +16,10 @@ const LIBELLES_ECRANS = {
   autre: 'Autre',
 };
 
+// Sans activité depuis ce nombre de jours, l'appareil est compté comme "probablement désinstallé"
+// (une app ne peut pas être prévenue de sa propre désinstallation).
+const JOURS_INACTIVITE_DESINSTALLATION = 30;
+
 const COULEURS_ECRANS = {
   home: '#10b981',       // Émeraude
   meteo: '#38bdf8',      // Ciel bleu
@@ -136,6 +140,9 @@ async function synchroniserDeviceStatus(events) {
     if (e.utilisateurId) setObj.utilisateurId = e.utilisateurId;
     if (e.nomUtilisateur) setObj.nomUtilisateur = e.nomUtilisateur;
     if (e.emailUtilisateur) setObj.emailUtilisateur = e.emailUtilisateur;
+    for (const champ of ['marque', 'modele', 'versionOs', 'versionApp']) {
+      if (e[champ]) setObj[champ] = String(e[champ]).slice(0, 60);
+    }
     if (e.ecran || e.typeEvenement === 'presence_ping' || e.typeEvenement === 'ecran_vue') {
       setObj.ecranActif = ecranCle;
     }
@@ -144,8 +151,10 @@ async function synchroniserDeviceStatus(events) {
       [cleHeure]: 1,
     };
 
+    // Seul ecran_vue compte le temps : presence_ping, session, article_lecture et
+    // categorie_vue couvrent les mêmes secondes et doublaient/triplaient les totaux.
     const duree = Math.min(3600, Math.max(0, Number(e.dureeSecondes) || 0));
-    if (duree > 0) {
+    if (duree > 0 && e.typeEvenement === 'ecran_vue') {
       incObj.tempsTotalSecondes = duree;
       incObj[`tempsParEcran.${ecranCle}`] = duree;
     }
@@ -171,10 +180,46 @@ async function synchroniserDeviceStatus(events) {
         },
         { upsert: true }
       );
+      // Nouvelle installation sur un téléphone déjà connu = réinstallation
+      if (e.typeEvenement === 'app_open' && e.nouvelleInstallation) {
+        await DeviceStatus.updateOne(
+          { deviceId, premiereActivite: { $lt: dateEvt } },
+          { $inc: { reinstallations: 1 }, $set: { derniereReinstallation: dateEvt } }
+        );
+      }
     } catch (err) {
       console.warn('[Analytics] Erreur mise à jour DeviceStatus:', err.message);
     }
   }
+}
+
+// Champs numériques cumulés de DeviceStatus (pour fusionner deux fiches)
+const CHAMPS_CUMULES = ['tempsTotalSecondes', 'nombreOuvertures', 'articlesLus', 'reinstallations'];
+const GROUPES_CUMULES = ['tempsParEcran', 'premieresActions', 'heuresUtilisation'];
+
+// Rattache l'ancien identifiant aléatoire (perdu à chaque désinstallation)
+// au nouvel identifiant stable du téléphone, pour supprimer les doublons.
+async function fusionnerAncienAppareil(ancienId, nouveauId) {
+  if (!ancienId || !nouveauId || ancienId === nouveauId) return;
+  const ancien = await DeviceStatus.findOne({ deviceId: ancienId }).lean();
+  if (!ancien) return;
+
+  const existeDeja = await DeviceStatus.exists({ deviceId: nouveauId });
+  if (!existeDeja) {
+    await DeviceStatus.updateOne({ _id: ancien._id }, { $set: { deviceId: nouveauId } });
+  } else {
+    const inc = {};
+    for (const c of CHAMPS_CUMULES) if (ancien[c]) inc[c] = ancien[c];
+    for (const g of GROUPES_CUMULES) {
+      for (const [k, v] of Object.entries(ancien[g] || {})) if (v) inc[`${g}.${k}`] = v;
+    }
+    await DeviceStatus.updateOne(
+      { deviceId: nouveauId },
+      { $inc: inc, $min: { premiereActivite: ancien.premiereActivite } }
+    );
+    await DeviceStatus.deleteOne({ _id: ancien._id });
+  }
+  await Analytics.updateMany({ deviceId: ancienId }, { $set: { deviceId: nouveauId } });
 }
 
 // Initialise DeviceStatus à partir d'Analytics existants si la collection est vide
@@ -225,11 +270,26 @@ exports.track = async (req, res, next) => {
           plateforme: e.plateforme || 'inconnu',
           heureJour: isNaN(heure) ? dateEvt.getHours() : Math.min(23, Math.max(0, heure)),
           date: dateEvt,
+          // Champs ci-dessous : seulement pour DeviceStatus (le schéma strict
+          // d'Analytics les ignore à l'insertion)
+          marque: e.marque, modele: e.modele, versionOs: e.versionOs, versionApp: e.versionApp,
+          nouvelleInstallation: e.nouvelleInstallation === true,
         };
       });
 
+    // Ancien identifiant aléatoire envoyé par la nouvelle version : on fusionne
+    for (const e of events) {
+      if (e && e.ancienDeviceId && e.deviceId) {
+        await fusionnerAncienAppareil(String(e.ancienDeviceId).trim(), String(e.deviceId).trim())
+          .catch(err => console.warn('[Analytics] Fusion appareil:', err.message));
+      }
+    }
+
     if (docs.length > 0) {
-      await Analytics.insertMany(docs, { ordered: false });
+      // Les pings de présence (toutes les 20 s) ne servent qu'au statut en direct :
+      // DeviceStatus suffit, on ne les stocke plus un par un.
+      const aStocker = docs.filter(d => d.typeEvenement !== 'presence_ping');
+      if (aStocker.length > 0) await Analytics.insertMany(aStocker, { ordered: false });
       // Synchronisation asynchrone non-bloquante pour DeviceStatus
       synchroniserDeviceStatus(docs).catch(err =>
         console.warn('[Analytics] Sync background error:', err.message)
@@ -285,7 +345,7 @@ exports.getStats = async (req, res, next) => {
         {
           $group: {
             _id: null,
-            tempsTotalSecondes: { $sum: '$dureeSecondes' },
+            tempsTotalSecondes: { $sum: { $cond: [{ $eq: ['$typeEvenement', 'ecran_vue'] }, '$dureeSecondes', 0] } },
             totalOuvertures: {
               $sum: { $cond: [{ $eq: ['$typeEvenement', 'app_open'] }, 1, 0] },
             },
@@ -332,7 +392,7 @@ exports.getStats = async (req, res, next) => {
         {
           $group: {
             _id: { $dateToString: { format: '%Y-%m-%d', date: '$date' } },
-            tempsTotalSecondes: { $sum: '$dureeSecondes' },
+            tempsTotalSecondes: { $sum: { $cond: [{ $eq: ['$typeEvenement', 'ecran_vue'] }, '$dureeSecondes', 0] } },
             utilisateursActifs: { $addToSet: '$deviceId' },
           },
         },
@@ -430,8 +490,20 @@ exports.getStats = async (req, res, next) => {
       totalSessions: 0,
     };
 
+    // Les cumuls DeviceStatus couvrent tout l'historique : seulement pour la période 'tout'
+    const tout = periode === 'tout';
     const tempsTotalTousDevices = tousDeviceStatus.reduce((acc, d) => acc + (d.tempsTotalSecondes || 0), 0);
-    const tempsTotalSec = Math.max(kpi.tempsTotalSecondes || 0, tempsTotalTousDevices);
+    const tempsTotalSec = tout ? Math.max(kpi.tempsTotalSecondes || 0, tempsTotalTousDevices) : (kpi.tempsTotalSecondes || 0);
+    const ouverturesTousDevices = tousDeviceStatus.reduce((a, b) => a + (b.nombreOuvertures || 0), 0);
+
+    // Répartition du parc (marques, versions d'OS, versions de l'app)
+    const compter = (cle) => {
+      const m = {};
+      tousDeviceStatus.forEach(d => { const v = d[cle] || 'Inconnu'; m[v] = (m[v] || 0) + 1; });
+      return Object.entries(m).map(([libelle, appareils]) => ({ libelle, appareils }))
+        .sort((a, b) => b.appareils - a.appareils).slice(0, 15);
+    };
+    const limiteInactif = Date.now() - JOURS_INACTIVITE_DESINSTALLATION * 86400000;
 
     res.json({
       kpis: {
@@ -441,12 +513,15 @@ exports.getStats = async (req, res, next) => {
         tempsTotalSecondes: tempsTotalSec,
         tempsTotalHeures: (tempsTotalSec / 3600).toFixed(1),
         tempsTotalFormatte: formaterDuree(tempsTotalSec),
-        totalOuvertures: Math.max(kpi.totalOuvertures || 0, tousDeviceStatus.reduce((a, b) => a + (b.nombreOuvertures || 0), 0)),
+        totalOuvertures: tout ? Math.max(kpi.totalOuvertures || 0, ouverturesTousDevices) : (kpi.totalOuvertures || 0),
+        desinstallationsProbables: tousDeviceStatus.filter(d => new Date(d.derniereActivite).getTime() < limiteInactif).length,
+        appareilsReinstalles: tousDeviceStatus.filter(d => (d.reinstallations || 0) > 0).length,
         totalLecturesArticles: kpi.totalLecturesArticles,
         heurePic: `${heurePicIndex}h00 - ${heurePicIndex + 1}h00`,
       },
       tempsParMenu: listeTempsParMenu,
       heuresDistribution: distributionHeuresGlobale,
+      parc: { marques: compter('marque'), versionsOs: compter('versionOs'), versionsApp: compter('versionApp') },
       premieresActions: Object.entries(premieresActionsCumul).map(([cle, count]) => ({
         ecran: cle,
         libelle: LIBELLES_ECRANS[cle] || cle,
@@ -478,17 +553,21 @@ exports.getUsers = async (req, res, next) => {
   try {
     await bootstrapDeviceStatusSiVide();
 
-    const { tri = 'temps_desc', q = '', limite = 50 } = req.query;
+    const { tri = 'temps_desc', q = '' } = req.query;
+    const limite = Math.min(2000, Math.max(1, Number(req.query.limite) || 50));
+    const page = Math.max(1, Number(req.query.page) || 1);
     const deuxMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
 
     const filtre = {};
     if (q && q.trim()) {
-      const reg = new RegExp(q.trim(), 'i');
+      const reg = new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filtre.$or = [
         { deviceId: reg },
         { nomUtilisateur: reg },
         { emailUtilisateur: reg },
         { ecranActif: reg },
+        { marque: reg },
+        { modele: reg },
       ];
     }
 
@@ -503,10 +582,14 @@ exports.getUsers = async (req, res, next) => {
       sortOption = { derniereActivite: -1 };
     }
 
-    const devices = await DeviceStatus.find(filtre)
-      .sort(sortOption)
-      .limit(Number(limite) || 50)
-      .lean();
+    const [devices, total] = await Promise.all([
+      DeviceStatus.find(filtre)
+        .sort({ ...sortOption, _id: 1 }) // _id : ordre stable entre les pages
+        .skip((page - 1) * limite)
+        .limit(limite)
+        .lean(),
+      DeviceStatus.countDocuments(filtre),
+    ]);
 
     const resultats = devices.map((d, index) => {
       const estEnLigne = d.derniereActivite && new Date(d.derniereActivite) >= deuxMinutesAgo;
@@ -514,12 +597,16 @@ exports.getUsers = async (req, res, next) => {
       const premierEcran = determinerPremiereAction(d.premieresActions);
 
       return {
-        rang: index + 1,
+        rang: (page - 1) * limite + index + 1,
         deviceId: d.deviceId,
         deviceIdCourt: 'Appareil #' + String(d.deviceId).slice(-6).toUpperCase(),
         nomUtilisateur: d.nomUtilisateur || null,
         emailUtilisateur: d.emailUtilisateur || null,
         plateforme: d.plateforme || 'inconnu',
+        appareil: [d.marque, d.modele].filter(Boolean).join(' ') || null,
+        versionOs: d.versionOs || null,
+        versionApp: d.versionApp || null,
+        reinstallations: d.reinstallations || 0,
         estEnLigne,
         ecranActif: d.ecranActif || 'home',
         ecranActifLibelle: LIBELLES_ECRANS[d.ecranActif] || d.ecranActif || 'Accueil',
@@ -537,7 +624,9 @@ exports.getUsers = async (req, res, next) => {
     });
 
     res.json({
-      total: resultats.length,
+      total,
+      page,
+      aPlus: page * limite < total,
       users: resultats,
     });
   } catch (err) {
@@ -629,6 +718,10 @@ exports.getUserDetail = async (req, res, next) => {
         nomUtilisateur: device.nomUtilisateur || 'Visiteur non identifié',
         emailUtilisateur: device.emailUtilisateur || null,
         plateforme: device.plateforme || 'inconnu',
+        appareil: [device.marque, device.modele].filter(Boolean).join(' ') || null,
+        versionOs: device.versionOs || null,
+        versionApp: device.versionApp || null,
+        reinstallations: device.reinstallations || 0,
         estEnLigne,
         ecranActif: device.ecranActif || 'home',
         ecranActifLibelle: LIBELLES_ECRANS[device.ecranActif] || device.ecranActif || 'Accueil',
@@ -660,6 +753,48 @@ exports.getUserDetail = async (req, res, next) => {
         dureeFormattee: formaterDuree(e.dureeSecondes),
         date: e.date,
         dateRelatif: formaterTempsRelatif(e.date),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /api/analytics/desinstallations
+// Appareils sans activité depuis JOURS_INACTIVITE_DESINSTALLATION jours, avec les
+// indices utiles pour comprendre le départ (dernier écran, version, téléphone, usage).
+exports.getDesinstallations = async (req, res, next) => {
+  try {
+    const limiteDate = new Date(Date.now() - JOURS_INACTIVITE_DESINSTALLATION * 86400000);
+    const devices = await DeviceStatus.find({ derniereActivite: { $lt: limiteDate } })
+      .sort({ derniereActivite: -1 })
+      .limit(500)
+      .lean();
+
+    const indice = (d) => {
+      const jours = Math.round((new Date(d.derniereActivite) - new Date(d.premiereActivite)) / 86400000);
+      if ((d.nombreOuvertures || 0) <= 1) return "Parti après la 1ère ouverture (découverte / installation ratée)";
+      if ((d.tempsTotalSecondes || 0) < 120) return 'Très peu utilisé (< 2 min au total)';
+      if (jours <= 3) return 'Abandon dans les 3 premiers jours';
+      return `Utilisateur actif pendant ${jours} jours puis plus rien`;
+    };
+
+    res.json({
+      seuilJours: JOURS_INACTIVITE_DESINSTALLATION,
+      total: await DeviceStatus.countDocuments({ derniereActivite: { $lt: limiteDate } }),
+      appareils: devices.map(d => ({
+        deviceId: d.deviceId,
+        nomUtilisateur: d.nomUtilisateur || null,
+        appareil: [d.marque, d.modele].filter(Boolean).join(' ') || d.plateforme || 'inconnu',
+        versionOs: d.versionOs || null,
+        versionApp: d.versionApp || null,
+        dernierEcran: LIBELLES_ECRANS[d.ecranActif] || d.ecranActif || '-',
+        derniereActivite: d.derniereActivite,
+        derniereActiviteFormatte: formaterTempsRelatif(d.derniereActivite),
+        tempsTotalFormatte: formaterDuree(d.tempsTotalSecondes),
+        nombreOuvertures: d.nombreOuvertures || 0,
+        reinstallations: d.reinstallations || 0,
+        indice: indice(d),
       })),
     });
   } catch (err) {
@@ -768,6 +903,9 @@ exports.rendrePageWebDashboard = (req, res) => {
       <button onclick="changerOngletVue('inspecteur')" id="tabBtnInspecteur" class="tab-btn px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
         <i class="fa-solid fa-user-astronaut"></i> 3. Inspecteur Utilisateur Spécifique
         <span id="badgeInspecteurId" class="hidden text-[10px] bg-indigo-500 text-white px-2 py-0.5 rounded-full font-mono"></span>
+      </button>
+      <button onclick="changerOngletVue('desinstallations')" id="tabBtnDesinstallations" class="tab-btn px-4 py-3 rounded-xl font-bold text-sm flex items-center gap-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+        <i class="fa-solid fa-user-slash"></i> 4. Désinstallations
       </button>
     </nav>
 
@@ -897,6 +1035,52 @@ exports.rendrePageWebDashboard = (req, res) => {
           </div>
         </div>
       </div>
+
+      <!-- Parc d'appareils : marques, OS, versions de l'app -->
+      <div class="card p-5">
+        <h2 class="text-base font-bold text-white mb-1 flex items-center gap-2">
+          <i class="fa-solid fa-mobile-screen text-sky-400"></i> Parc d'appareils
+        </h2>
+        <p id="texteDesinstallesReinstalles" class="text-xs text-slate-400 mb-4"></p>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div><div class="text-slate-400 uppercase mb-2">Marques</div><ul id="listeParcMarques" class="space-y-1"></ul></div>
+          <div><div class="text-slate-400 uppercase mb-2">Versions OS</div><ul id="listeParcOs" class="space-y-1"></ul></div>
+          <div><div class="text-slate-400 uppercase mb-2">Versions de l'app</div><ul id="listeParcApp" class="space-y-1"></ul></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ========================================== -->
+    <!-- ONGLET 4 : DÉSINSTALLATIONS                -->
+    <!-- ========================================== -->
+    <main id="sectionVueDesinstallations" class="hidden space-y-6">
+      <div class="card p-5 md:p-6 space-y-4">
+        <div>
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-user-slash text-rose-400"></i> Appareils probablement désinstallés
+            <span id="totalDesinstalles" class="text-xs bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded-full"></span>
+          </h2>
+          <p id="texteSeuilDesinstallation" class="text-xs text-slate-400 mt-1"></p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="text-xs uppercase text-slate-400 border-b border-slate-700">
+              <tr>
+                <th class="py-3 px-3">Utilisateur / Appareil</th>
+                <th class="py-3 px-3">Téléphone / OS</th>
+                <th class="py-3 px-3">Version app</th>
+                <th class="py-3 px-3">Dernière activité</th>
+                <th class="py-3 px-3">Dernier écran</th>
+                <th class="py-3 px-3 text-right">Temps / Ouvertures</th>
+                <th class="py-3 px-3">Indice du départ</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyDesinstallations" class="divide-y divide-slate-800">
+              <tr><td colspan="7" class="py-8 text-center text-slate-500">Chargement...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </main>
 
     <!-- ========================================== -->
@@ -952,6 +1136,12 @@ exports.rendrePageWebDashboard = (req, res) => {
               <tr><td colspan="8" class="py-8 text-center text-slate-500">Chargement du classement...</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <span id="texteTotalClassement"></span>
+          <button id="btnChargerPlusClassement" onclick="chargerClassement(true)" class="hidden bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg font-semibold transition">
+            Afficher 100 de plus
+          </button>
         </div>
       </div>
     </main>
@@ -1159,8 +1349,9 @@ exports.rendrePageWebDashboard = (req, res) => {
       document.getElementById('sectionVueGlobale').classList.add('hidden');
       document.getElementById('sectionVueClassement').classList.add('hidden');
       document.getElementById('sectionVueInspecteur').classList.add('hidden');
+      document.getElementById('sectionVueDesinstallations').classList.add('hidden');
 
-      ['tabBtnGlobale', 'tabBtnClassement', 'tabBtnInspecteur'].forEach(id => {
+      ['tabBtnGlobale', 'tabBtnClassement', 'tabBtnInspecteur', 'tabBtnDesinstallations'].forEach(id => {
         const btn = document.getElementById(id);
         btn.classList.remove('border-emerald-500', 'text-emerald-400', 'bg-emerald-950/20');
         btn.classList.add('border-transparent', 'text-slate-400');
@@ -1177,6 +1368,12 @@ exports.rendrePageWebDashboard = (req, res) => {
         b.classList.add('border-emerald-500', 'text-emerald-400', 'bg-emerald-950/20');
         b.classList.remove('border-transparent', 'text-slate-400');
         chargerClassement();
+      } else if (vue === 'desinstallations') {
+        document.getElementById('sectionVueDesinstallations').classList.remove('hidden');
+        const b = document.getElementById('tabBtnDesinstallations');
+        b.classList.add('border-emerald-500', 'text-emerald-400', 'bg-emerald-950/20');
+        b.classList.remove('border-transparent', 'text-slate-400');
+        chargerDesinstallations();
       } else if (vue === 'inspecteur') {
         document.getElementById('sectionVueInspecteur').classList.remove('hidden');
         const b = document.getElementById('tabBtnInspecteur');
@@ -1258,6 +1455,15 @@ exports.rendrePageWebDashboard = (req, res) => {
       document.getElementById('kpiTempsTotal').innerText = data.kpis.tempsTotalHeures + 'h';
       document.getElementById('kpiTotalOuvertures').innerText = data.kpis.totalOuvertures.toLocaleString();
       document.getElementById('kpiHeurePic').innerText = data.kpis.heurePic;
+
+      // Parc d'appareils
+      const ligneParc = (x) => \`<li class="flex justify-between"><span class="text-slate-200">\${echapperHtml(x.libelle)}</span><span class="text-slate-400">\${x.appareils}</span></li>\`;
+      const parc = data.parc || {};
+      document.getElementById('listeParcMarques').innerHTML = (parc.marques || []).map(ligneParc).join('');
+      document.getElementById('listeParcOs').innerHTML = (parc.versionsOs || []).map(ligneParc).join('');
+      document.getElementById('listeParcApp').innerHTML = (parc.versionsApp || []).map(ligneParc).join('');
+      document.getElementById('texteDesinstallesReinstalles').innerText =
+        \`\${data.kpis.desinstallationsProbables || 0} appareil(s) probablement désinstallé(s) · \${data.kpis.appareilsReinstalles || 0} appareil(s) réinstallé(s) au moins une fois\`;
 
       // Détail en direct
       const det = data.kpis.detailEnLigne || {};
@@ -1434,7 +1640,7 @@ exports.rendrePageWebDashboard = (req, res) => {
 
       // Si classement est affiché, le rafraîchir
       if (!document.getElementById('sectionVueClassement').classList.contains('hidden')) {
-        afficherTableClassement(tousLesUtilisateursEnCache);
+        chargerClassement();
       }
     }
 
@@ -1463,14 +1669,48 @@ exports.rendrePageWebDashboard = (req, res) => {
         b.classList.remove('bg-slate-800', 'text-slate-300');
       }
 
+      pagesClassement = 1;
       await chargerClassement();
     }
 
-    async function chargerClassement() {
+    // Nombre de pages de 100 affichées ; le rafraîchissement auto recharge toutes les pages déjà ouvertes
+    let pagesClassement = 1;
+
+    async function chargerClassement(plus = false) {
+      pagesClassement = plus ? pagesClassement + 1 : pagesClassement;
       const q = document.getElementById('inputRechercheClassement').value.trim();
-      const res = await fetch(\`/api/analytics/users?tri=\${triClassementActuel}&q=\${encodeURIComponent(q)}&limite=100\`);
+      const res = await fetch(\`/api/analytics/users?tri=\${triClassementActuel}&q=\${encodeURIComponent(q)}&limite=\${pagesClassement * 100}\`);
       const data = await res.json();
       afficherTableClassement(data.users || []);
+      document.getElementById('texteTotalClassement').innerText = \`\${(data.users || []).length} affiché(s) sur \${data.total || 0} appareil(s)\`;
+      document.getElementById('btnChargerPlusClassement').classList.toggle('hidden', !data.aPlus);
+    }
+
+    async function chargerDesinstallations() {
+      const res = await fetch('/api/analytics/desinstallations');
+      const data = await res.json();
+      document.getElementById('totalDesinstalles').innerText = data.total;
+      document.getElementById('texteSeuilDesinstallation').innerText =
+        \`Aucune activité depuis \${data.seuilJours} jours. Android/iOS ne préviennent pas l'app de sa désinstallation : le motif est déduit de l'usage.\`;
+      const tbody = document.getElementById('tbodyDesinstallations');
+      if (!data.appareils.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-500">Aucun appareil inactif</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.appareils.map(a => \`
+        <tr class="hover:bg-slate-800/60 transition cursor-pointer" onclick="inspecterUtilisateur('\${a.deviceId}')">
+          <td class="py-3 px-3"><div class="font-bold text-slate-200">\${echapperHtml(a.nomUtilisateur || 'Visiteur')}</div><div class="text-[11px] font-mono text-slate-400">\${a.deviceId}</div></td>
+          <td class="py-3 px-3 text-xs">\${echapperHtml(a.appareil)}<div class="text-slate-400">\${echapperHtml(a.versionOs || '-')}</div></td>
+          <td class="py-3 px-3 text-xs">\${echapperHtml(a.versionApp || '-')}</td>
+          <td class="py-3 px-3 text-xs">\${a.derniereActiviteFormatte}\${a.reinstallations ? \` <span class="text-amber-300">(réinstallé \${a.reinstallations}x)</span>\` : ''}</td>
+          <td class="py-3 px-3 text-xs">\${echapperHtml(a.dernierEcran)}</td>
+          <td class="py-3 px-3 text-right text-xs">\${a.tempsTotalFormatte} / \${a.nombreOuvertures}</td>
+          <td class="py-3 px-3 text-xs text-rose-300">\${a.indice}</td>
+        </tr>\`).join('');
+    }
+
+    function echapperHtml(t) {
+      return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     function filtrerClassementLocalement() {
@@ -1501,6 +1741,7 @@ exports.rendrePageWebDashboard = (req, res) => {
             <td class="py-3 px-3 font-bold \${estTop3 ? 'text-amber-400 text-base' : 'text-slate-400'}">\${medaille}</td>
             <td class="py-3 px-3">
               <div class="font-bold text-slate-200">\${u.nomUtilisateur || u.deviceIdCourt}</div>
+              \${u.appareil || u.versionOs ? \`<div class="text-[11px] text-slate-400">📱 \${echapperHtml([u.appareil, u.versionOs, u.versionApp && 'v' + u.versionApp].filter(Boolean).join(' · '))}\${u.reinstallations ? \` · <span class="text-amber-300">réinstallé \${u.reinstallations}x</span>\` : ''}</div>\` : ''}
               <div class="text-[11px] font-mono text-slate-400">\${u.deviceId}</div>
               \${u.emailUtilisateur ? \`<div class="text-[11px] text-sky-400">\${u.emailUtilisateur}</div>\` : ''}
             </td>
@@ -1564,7 +1805,8 @@ exports.rendrePageWebDashboard = (req, res) => {
         ? \`\${app.nomUtilisateur} (\${app.deviceIdCourt})\`
         : app.deviceIdCourt;
       document.getElementById('idDeviceComplet').innerText = app.deviceId;
-      document.getElementById('badgePlateforme').innerText = (app.plateforme || 'android').toUpperCase();
+      document.getElementById('badgePlateforme').innerText =
+        [app.appareil || (app.plateforme || 'android').toUpperCase(), app.versionOs, app.versionApp && 'v' + app.versionApp].filter(Boolean).join(' · ');
       document.getElementById('derniereVueTexte').innerHTML = \`<i class="fa-regular fa-clock mr-1"></i> Dernière vue : \${app.derniereActiviteFormatte}\`;
 
       document.getElementById('iconeEcranActuel').innerText = ICONES_ECRANS[app.ecranActif] || '📱';

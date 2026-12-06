@@ -1,7 +1,24 @@
 // Constantes de l'application AgriDigitale
 class AppConstants {
-  // Configuration de l'API
- static const String baseUrl = 'https://agridigitale-mobile.onrender.com/api';
+  // Obfuscation de l'URL du serveur pour empêcher l'extraction statique de chaînes (reverse engineering)
+  static const int _kXorMask = 0x5C;
+  static const List<int> _rawBaseUrl = [
+    52, 40, 40, 44, 47, 102, 115, 115, 61, 59, 46, 53, 56, 53, 59, 53, 40, 61, 48, 57, 113, 49, 51, 62, 53, 48, 57, 114, 51, 50, 46, 57, 50, 56, 57, 46, 114, 63, 51, 49, 115, 61, 44, 53
+  ];
+  static const List<int> _rawOrigin = [
+    52, 40, 40, 44, 47, 102, 115, 115, 61, 59, 46, 53, 56, 53, 59, 53, 40, 61, 48, 57, 113, 49, 51, 62, 53, 48, 57, 114, 51, 50, 46, 57, 50, 56, 57, 46, 114, 63, 51, 49
+  ];
+
+  static String _deobfuscate(List<int> bytes) {
+    return String.fromCharCodes(bytes.map((b) => b ^ _kXorMask));
+  }
+
+  /// URL de base de l'API (/api inclus) masquée dynamiquement
+  static String get baseUrl => _deobfuscate(_rawBaseUrl);
+
+  /// Origine racine du serveur (sans /api) masquée dynamiquement
+  static String get serverOrigin => _deobfuscate(_rawOrigin);
+
   static const Duration timeoutDuration = Duration(seconds: 10);
  
   // Clés de stockage

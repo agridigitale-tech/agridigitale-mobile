@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Interdit formellement le trafic en clair HTTP dans toute l'application -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <!-- Sécurité stricte : seuls les certificats d'autorité racine du système Android sont acceptés.
+                 Les certificats injectés par l'utilisateur (Burp Suite, Charles Proxy, mitmproxy, Fiddler)
+                 sont automatiquement rejetés, neutralisant les interceptions d'audit non autorisées. -->
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">onrender.com</domain>
+        <domain includeSubdomains="true">agridigitale.net</domain>
+        <domain includeSubdomains="true">open-meteo.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

@@ -35,7 +35,29 @@ app.use((req, res, next) => {
   next();
 });
 app.use(morgan('dev'));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// Protection anti-injection NoSQL (neutralise les opérateurs $ et . injectés dans le body, query ou params)
+const sanitizeInput = (obj) => {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.forEach(sanitizeInput);
+  for (const key of Object.keys(obj)) {
+    if (key.startsWith('$') || key.includes('.')) {
+      delete obj[key];
+    } else {
+      sanitizeInput(obj[key]);
+    }
+  }
+  return obj;
+};
+
+app.use((req, res, next) => {
+  if (req.body) sanitizeInput(req.body);
+  if (req.query) sanitizeInput(req.query);
+  if (req.params) sanitizeInput(req.params);
+  next();
+});
 
 // Routes de santé / ping (exemptées de rate limit pour Render, UptimeRobot et KeepAlive)
 app.get('/', (req, res) => {

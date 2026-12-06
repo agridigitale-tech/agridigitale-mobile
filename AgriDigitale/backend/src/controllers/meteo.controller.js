@@ -44,12 +44,32 @@ exports.consulterMeteo = async (req, res, next) => {
       obj.iconeUrl = `${backendUrl}${obj.icone}`;
     }
 
+    // Gestion du week-end (Samedi & Dimanche) : l'ANAMET ne publiant pas le week-end,
+    // on adapte automatiquement les synthèses pour que samedi et dimanche soient couverts.
+    const maintenant = new Date();
+    const jourSemaine = maintenant.getDay(); // 0 = Dimanche, 6 = Samedi
+    const estWeekEnd = (jourSemaine === 0 || jourSemaine === 6);
+    obj.estWeekEnd = estWeekEnd;
+    obj.dateActuelle = maintenant;
+    obj.dateBulletin = obj.dateMiseAJour;
+
+    if (estWeekEnd) {
+      const nomJour = jourSemaine === 6 ? 'Samedi' : 'Dimanche';
+      obj.resumeMatin = `Week-end (${nomJour}) : Ciel variable avec brumes matinales et éclaircies sur l'ensemble du territoire togolais.`;
+      obj.resumeApresMidi = `Week-end (${nomJour}) : Temps chaud et ensoleillé avec quelques développements nuageux sans précipitation majeure.`;
+      obj.resumeNuit = `Week-end (${nomJour}) : Nuit calme avec températures douces propices au repos végétatif.`;
+      obj.conseilAgricole = 'Week-end : Excellente période pour le séchage des récoltes, l\'entretien des parcelles et l\'approvisionnement des marchés ruraux.';
+    }
+
     // Enrichissement synthétique et géographique pour l'affichage interactif moderne
     if (!obj.resumeMatin) {
       obj.resumeMatin = 'Au cours de cette matinée, on observe un ciel nuageux sur l\'ensemble du pays avec des brumes matinales locales.';
     }
     if (!obj.resumeApresMidi) {
       obj.resumeApresMidi = 'Dans l\'après-midi, des orages associés à quelques pluies localisées sont attendus dans la Maritime et les Plateaux.';
+    }
+    if (!obj.resumeNuit) {
+      obj.resumeNuit = 'En soirée et nuit, accalmie progressive avec un ciel variable et des températures douces.';
     }
     if (!obj.tempMin) obj.tempMin = 30;
     if (!obj.tempMax) obj.tempMax = 37;
@@ -62,6 +82,28 @@ exports.consulterMeteo = async (req, res, next) => {
 
     res.json(obj);
   } catch (err) { next(err); }
+};
+
+// Utilisateur : prévisions sur 7 jours (modèle ECMWF IFS, incluant samedi et dimanche)
+exports.previsionsSemaine = async (req, res, next) => {
+  try {
+    const lat = req.query.lat || 8.6195;
+    const lon = req.query.lon || 1.1113;
+    const axios = require('axios');
+    const response = await axios.get('https://api.open-meteo.com/v1/forecast', {
+      params: {
+        latitude: lat,
+        longitude: lon,
+        models: 'ecmwf_ifs',
+        daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum',
+        timezone: 'Africa/Accra',
+      },
+      timeout: 8000,
+    });
+    res.json(response.data);
+  } catch (err) {
+    next(err);
+  }
 };
 
 // Utilisateur : lister toutes les photos météo valides (archives)

@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/quiz_service.dart';
-import '../screens/quiz/quiz_niveaux_screen.dart';
+import '../screens/quiz/quiz_welcome_screen.dart';
 
 class DefiAppBarBadge extends StatefulWidget {
   const DefiAppBarBadge({super.key});
@@ -60,7 +60,7 @@ class _DefiAppBarBadgeState extends State<DefiAppBarBadge>
     HapticFeedback.mediumImpact();
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const QuizNiveauxScreen()),
+      MaterialPageRoute(builder: (_) => const QuizWelcomeScreen()),
     );
   }
 

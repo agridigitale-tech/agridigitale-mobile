@@ -16,7 +16,7 @@ import 'detail_settings/about_screen.dart';
 import 'detail_settings/contact_screen.dart';
 import 'detail_settings/notifications_screen.dart';
 import '../../widgets/preferences_agricoles_dialog.dart';
-import '../../screens/quiz/quiz_niveaux_screen.dart';
+import '../../screens/quiz/quiz_welcome_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -257,7 +257,7 @@ class SettingsScreen extends StatelessWidget {
             sousTitre: 'Progression, étoiles et trophées',
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const QuizNiveauxScreen()),
+              MaterialPageRoute(builder: (_) => const QuizWelcomeScreen()),
             ),
           ),
           const Divider(height: 1),

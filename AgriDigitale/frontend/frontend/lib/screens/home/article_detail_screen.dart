@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -64,6 +65,33 @@ class MotLecture {
   }
 }
 
+class LienArticle {
+  final String texte;
+  final String url;
+
+  const LienArticle({
+    required this.texte,
+    required this.url,
+  });
+
+  bool get estYoutube {
+    final u = url.toLowerCase();
+    return u.contains('youtube.com') || u.contains('youtu.be');
+  }
+}
+
+class _PlageLien {
+  final int debut;
+  final int fin;
+  final LienArticle lien;
+
+  const _PlageLien({
+    required this.debut,
+    required this.fin,
+    required this.lien,
+  });
+}
+
 class BlocArticle {
   final int id;
   final TypeBlocArticle type;
@@ -72,6 +100,7 @@ class BlocArticle {
   final String? imageUrl;
   final String? imageLegende;
   final double imageRatio;
+  final List<LienArticle> liens;
   final GlobalKey key = GlobalKey();
 
   BlocArticle({
@@ -82,6 +111,7 @@ class BlocArticle {
     this.imageUrl,
     this.imageLegende,
     this.imageRatio = 16 / 9,
+    this.liens = const [],
   });
 }
 
@@ -148,6 +178,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
   bool _audioArretDemande = false;
   Timer? _timerProgressionFallback;
   DateTime _dernierTickProgress = DateTime.now();
+  final List<TapGestureRecognizer> _karaokeRecognizers = [];
 
   Article? _articleCourant;
   final List<BlocArticle> _blocsArticle = [];
@@ -263,6 +294,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     }
     _audioArretDemande = true;
     _annulerTimerFallback();
+    _disposeKaraokeRecognizers();
     _scrollCtrl.removeListener(_majProgression);
     _progression.dispose();
     _tts.stop();
@@ -272,11 +304,23 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     super.dispose();
   }
 
+  void _disposeKaraokeRecognizers() {
+    for (final r in _karaokeRecognizers) {
+      r.dispose();
+    }
+    _karaokeRecognizers.clear();
+  }
+
   // Nettoie les balises et entités HTML pour une prononciation naturelle
-  String _nettoyerTextePourAudio(String html) {
+  static String _nettoyerTextePourAudio(String html) {
     return html
         .replaceAll(RegExp(r'<[^>]*>'), ' ')
         .replaceAll('&nbsp;', ' ')
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\u202F', ' ')
+        .replaceAll('\u200B', '')
+        .replaceAll('’', "'")
+        .replaceAll('‘', "'")
         .replaceAll('&rsquo;', "'")
         .replaceAll('&lsquo;', "'")
         .replaceAll('&#8217;', "'")
@@ -295,6 +339,75 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
         .replaceAll('{{BASE_URL}}', '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+  }
+
+  // ── Extraction propre des liens hypertextes et vidéo (<a> et URL brutes) ──
+  static List<LienArticle> _extraireLiensDepuisElement(dom.Element elem) {
+    final List<LienArticle> liens = [];
+
+    void ajouterSiValide(String? href, String texte) {
+      if (href == null) return;
+      final h = href.trim();
+      final t = _nettoyerTextePourAudio(texte).trim();
+      if (h.isNotEmpty && t.isNotEmpty) {
+        if (!liens.any((l) => l.texte == t && l.url == h)) {
+          liens.add(LienArticle(texte: t, url: h));
+        }
+      }
+    }
+
+    // 1. Si l'élément lui-même est un <a>
+    if (elem.localName?.toLowerCase() == 'a') {
+      ajouterSiValide(elem.attributes['href'], elem.text);
+    }
+
+    // 2. Balises <a> descendantes
+    for (final a in elem.getElementsByTagName('a')) {
+      ajouterSiValide(a.attributes['href'], a.text);
+    }
+
+    // 3. Détection des URL brutes écrites en texte (http:// ou https://)
+    final texteComplet = _nettoyerTextePourAudio(elem.text);
+    final regexUrls = RegExp(r'https?:\/\/[^\s<>"\x27]+');
+    for (final match in regexUrls.allMatches(texteComplet)) {
+      final rawUrl = match.group(0)!;
+      if (!liens.any((l) => l.url == rawUrl || l.texte == rawUrl)) {
+        liens.add(LienArticle(texte: rawUrl, url: rawUrl));
+      }
+    }
+
+    return liens;
+  }
+
+  // Associe les liens pertinents à un chunk de texte donné
+  static List<LienArticle> _associerLiensAuChunk(
+    String chunk,
+    List<LienArticle> tousLesLiens,
+  ) {
+    if (tousLesLiens.isEmpty || chunk.isEmpty) return const [];
+    final List<LienArticle> resultats = [];
+    final chunkLower = chunk.toLowerCase();
+
+    for (final lien in tousLesLiens) {
+      final lienTexteLower = lien.texte.toLowerCase();
+      if (chunkLower.contains(lienTexteLower) ||
+          (lienTexteLower.contains(chunkLower) && chunk.trim().length >= 10)) {
+        if (!resultats.any((l) => l.url == lien.url && l.texte == lien.texte)) {
+          resultats.add(lien);
+        }
+      }
+    }
+
+    // Détection d'URL brute spécifique à ce chunk
+    final regexUrls = RegExp(r'https?:\/\/[^\s<>"\x27]+');
+    for (final match in regexUrls.allMatches(chunk)) {
+      final rawUrl = match.group(0)!;
+      if (!resultats.any((l) => l.url == rawUrl || l.texte == rawUrl)) {
+        resultats.add(LienArticle(texte: rawUrl, url: rawUrl));
+      }
+    }
+
+    return resultats;
   }
 
   // ── Préparation des blocs de contenu et des blocs audio ──
@@ -348,18 +461,40 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     // Si le corps HTML n'a fourni aucun bloc textuel, découpage de secours en portions congrues
     final blocsTexte = _blocsArticle.where((b) => b.type != TypeBlocArticle.titre && b.type != TypeBlocArticle.resume && b.type != TypeBlocArticle.image);
     if (blocsTexte.isEmpty && article.contenu.trim().isNotEmpty) {
+      final liensBruts = <LienArticle>[];
+      final regexA = RegExp(r'''<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>''', caseSensitive: false);
+      for (final m in regexA.allMatches(article.contenu)) {
+        final href = m.group(1)?.trim() ?? '';
+        final texte = _nettoyerTextePourAudio(m.group(2) ?? '').trim();
+        if (href.isNotEmpty && texte.isNotEmpty) {
+          liensBruts.add(LienArticle(texte: texte, url: href));
+        }
+      }
+      final regexUrls = RegExp(r'https?:\/\/[^\s<>"\x27]+');
+      for (final match in regexUrls.allMatches(article.contenu)) {
+        final rawUrl = match.group(0)!;
+        if (!liensBruts.any((l) => l.url == rawUrl || l.texte == rawUrl)) {
+          liensBruts.add(LienArticle(texte: rawUrl, url: rawUrl));
+        }
+      }
+
       final brut = _nettoyerTextePourAudio(article.contenu);
       final paragraphes = brut.split(RegExp(r'\n{2,}'));
       for (final p in paragraphes) {
         final pTrim = p.trim();
         if (pTrim.isNotEmpty) {
-          final chunks = _chunkerTexteEnPortionsCongrues(pTrim);
+          final chunks = _chunkerTexteEnPortionsCongrues(
+            pTrim,
+            liensBruts.map((l) => l.texte).toList(),
+          );
           for (final chunk in chunks) {
+            final liensDuChunk = _associerLiensAuChunk(chunk, liensBruts);
             final b = BlocArticle(
               id: nextId++,
               type: TypeBlocArticle.paragraphe,
               texte: chunk,
               mots: MotLecture.extraireMots(chunk),
+              liens: liensDuChunk,
             );
             _blocsArticle.add(b);
             _blocsAudio.add(b);
@@ -371,7 +506,10 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
 
   // ── La règle des Portions Congrues (Le Chunking) 🍰 ──
   // Découpe les longs blocs en sous-unités digestes de 2 à 3 lignes max (130-190 caractères).
-  static List<String> _chunkerTexteEnPortionsCongrues(String texte) {
+  static List<String> _chunkerTexteEnPortionsCongrues(
+    String texte, [
+    List<String> textesProteges = const [],
+  ]) {
     final t = texte.trim();
     if (t.isEmpty) return [];
 
@@ -381,7 +519,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     }
 
     // Protection des abréviations courantes
-    final texteProtege = t
+    String texteProtege = t
         .replaceAll('M. ', 'M._§_')
         .replaceAll('Dr. ', 'Dr._§_')
         .replaceAll('Pr. ', 'Pr._§_')
@@ -389,6 +527,19 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
         .replaceAll('c.-à-d. ', 'c.-à-d._§_')
         .replaceAll('no. ', 'no._§_')
         .replaceAll('p. ', 'p._§_');
+
+    // Protection des textes de liens pour éviter qu'une phrase ne coupe un lien en deux
+    for (final lien in textesProteges) {
+      final lTrim = lien.trim();
+      if (lTrim.isNotEmpty && texteProtege.contains(lTrim)) {
+        final lienProtege = lTrim
+            .replaceAll('. ', '._§_')
+            .replaceAll('! ', '!_§_')
+            .replaceAll('? ', '?_§_')
+            .replaceAll(': ', ':_§_');
+        texteProtege = texteProtege.replaceAll(lTrim, lienProtege);
+      }
+    }
 
     // Découpage sur les fins de phrases fortes (. ! ? :) suivies d'espace ou de fin
     final regex = RegExp(r'([^.!?:]+[.!?:]+)(?:\s+|$)');
@@ -448,13 +599,21 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     if (node is dom.Text) {
       final t = _nettoyerTextePourAudio(node.text);
       if (t.isNotEmpty) {
+        final liensBruts = <LienArticle>[];
+        final regexUrls = RegExp(r'https?:\/\/[^\s<>"\x27]+');
+        for (final match in regexUrls.allMatches(t)) {
+          final rawUrl = match.group(0)!;
+          liensBruts.add(LienArticle(texte: rawUrl, url: rawUrl));
+        }
         final chunks = _chunkerTexteEnPortionsCongrues(t);
         for (final chunk in chunks) {
+          final liensChunk = _associerLiensAuChunk(chunk, liensBruts);
           onAjout(BlocArticle(
             id: getNextId(),
             type: TypeBlocArticle.paragraphe,
             texte: chunk,
             mots: MotLecture.extraireMots(chunk),
+            liens: liensChunk,
           ));
         }
       }
@@ -497,13 +656,19 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
       }
       final textSansImg = _nettoyerTextePourAudio(elem.text);
       if (textSansImg.isNotEmpty) {
-        final chunks = _chunkerTexteEnPortionsCongrues(textSansImg);
+        final liensElem = _extraireLiensDepuisElement(elem);
+        final chunks = _chunkerTexteEnPortionsCongrues(
+          textSansImg,
+          liensElem.map((l) => l.texte).toList(),
+        );
         for (final chunk in chunks) {
+          final liensChunk = _associerLiensAuChunk(chunk, liensElem);
           onAjout(BlocArticle(
             id: getNextId(),
             type: TypeBlocArticle.paragraphe,
             texte: chunk,
             mots: MotLecture.extraireMots(chunk),
+            liens: liensChunk,
           ));
         }
       }
@@ -514,11 +679,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     if (tag.startsWith('h') && tag.length == 2) {
       final t = _nettoyerTextePourAudio(elem.text);
       if (t.isNotEmpty) {
+        final liens = _extraireLiensDepuisElement(elem);
         onAjout(BlocArticle(
           id: getNextId(),
           type: TypeBlocArticle.titreSection,
           texte: t,
           mots: MotLecture.extraireMots(t),
+          liens: liens,
         ));
       }
       return;
@@ -528,11 +695,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     if (tag == 'blockquote') {
       final t = _nettoyerTextePourAudio(elem.text);
       if (t.isNotEmpty) {
+        final liens = _extraireLiensDepuisElement(elem);
         onAjout(BlocArticle(
           id: getNextId(),
           type: TypeBlocArticle.citation,
           texte: t,
           mots: MotLecture.extraireMots(t),
+          liens: liens,
         ));
       }
       return;
@@ -544,11 +713,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
       for (final li in lis) {
         final t = _nettoyerTextePourAudio(li.text);
         if (t.isNotEmpty) {
+          final liens = _extraireLiensDepuisElement(li);
           onAjout(BlocArticle(
             id: getNextId(),
             type: TypeBlocArticle.liste,
             texte: '• $t',
             mots: MotLecture.extraireMots(t),
+            liens: liens,
           ));
         }
       }
@@ -563,16 +734,22 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
       return;
     }
 
-    // 7. Paragraphe standard
+    // 7. Paragraphe standard ou balise de lien <a> racine
     final t = _nettoyerTextePourAudio(elem.text);
     if (t.isNotEmpty) {
-      final chunks = _chunkerTexteEnPortionsCongrues(t);
+      final liensElem = _extraireLiensDepuisElement(elem);
+      final chunks = _chunkerTexteEnPortionsCongrues(
+        t,
+        liensElem.map((l) => l.texte).toList(),
+      );
       for (final chunk in chunks) {
+        final liensChunk = _associerLiensAuChunk(chunk, liensElem);
         onAjout(BlocArticle(
           id: getNextId(),
           type: TypeBlocArticle.paragraphe,
           texte: chunk,
           mots: MotLecture.extraireMots(chunk),
+          liens: liensChunk,
         ));
       }
     }
@@ -888,7 +1065,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     caseSensitive: false,
   );
 
-  List<InlineSpan> _construireSpansSaillancePerceptive(
+  static List<InlineSpan> _construireSpansSaillancePerceptive(
     String texte,
     TextStyle styleBase,
     bool isDark,
@@ -933,7 +1110,181 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     return spans;
   }
 
-  // ── Rendu des blocs de texte avec typographie branche 1, chunking et saillance ──
+  // ── Regex sécurisée pour repérer l'emplacement d'un lien dans le texte ──
+  static Pattern _creerPatternPourLien(String texteLien) {
+    final echappe = RegExp.escape(texteLien);
+    final commenceParMot = RegExp(r'^\w', unicode: true).hasMatch(texteLien);
+    final finitParMot = RegExp(r'\w$', unicode: true).hasMatch(texteLien);
+
+    final prefix = commenceParMot ? r"""(?<=^|[\s,;:!?.()«»"'\-’‘])""" : '';
+    final suffix = finitParMot ? r"""(?=$|[\s,;:!?.()«»"'\-’‘])""" : '';
+
+    return RegExp('$prefix$echappe$suffix', caseSensitive: false);
+  }
+
+  // ── Construction des Spans enrichis avec Liens cliquables et Saillance ──
+  static List<InlineSpan> _construireSpansAvecLiensEtSaillance({
+    required String texte,
+    required List<LienArticle> liens,
+    required TextStyle styleBase,
+    required bool isDark,
+    required void Function(String url) onTapLien,
+    required List<TapGestureRecognizer> recognizers,
+  }) {
+    if (texte.isEmpty) return [];
+
+    if (liens.isEmpty) {
+      return _construireSpansSaillancePerceptive(texte, styleBase, isDark);
+    }
+
+    final occurrences = <_PlageLien>[];
+    for (final lien in liens) {
+      final tLien = lien.texte.trim();
+      if (tLien.isEmpty) continue;
+      final pattern = _creerPatternPourLien(tLien);
+      for (final m in pattern.allMatches(texte)) {
+        occurrences.add(_PlageLien(
+          debut: m.start,
+          fin: m.end,
+          lien: lien,
+        ));
+      }
+    }
+
+    if (occurrences.isEmpty) {
+      return _construireSpansSaillancePerceptive(texte, styleBase, isDark);
+    }
+
+    // Trier par position de début et éliminer les chevauchements
+    occurrences.sort((a, b) => a.debut.compareTo(b.debut));
+    final occurrencesFiltrees = <_PlageLien>[];
+    int dernierFin = 0;
+    for (final occ in occurrences) {
+      if (occ.debut >= dernierFin) {
+        occurrencesFiltrees.add(occ);
+        dernierFin = occ.fin;
+      }
+    }
+
+    final spans = <InlineSpan>[];
+    int indexCourant = 0;
+
+    final couleurLien = isDark ? AppColors.vertClair : AppColors.vertPrimaire;
+    final styleLien = styleBase.copyWith(
+      color: couleurLien,
+      fontWeight: FontWeight.w700,
+      decoration: TextDecoration.underline,
+      decorationColor: couleurLien,
+      decorationThickness: 1.5,
+    );
+
+    for (final occ in occurrencesFiltrees) {
+      // 1. Texte normal avant le lien
+      if (occ.debut > indexCourant) {
+        final avant = texte.substring(indexCourant, occ.debut);
+        spans.addAll(_construireSpansSaillancePerceptive(avant, styleBase, isDark));
+      }
+
+      // 2. Texte du lien cliquable
+      final texteDuLien = texte.substring(occ.debut, occ.fin);
+      final recognizer = TapGestureRecognizer()
+        ..onTap = () => onTapLien(occ.lien.url);
+      recognizers.add(recognizer);
+
+      spans.add(
+        TextSpan(
+          text: texteDuLien,
+          style: styleLien,
+          recognizer: recognizer,
+        ),
+      );
+
+      // 3. Petite icône indicatrice (YouTube ou lien externe)
+      if (occ.lien.estYoutube) {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: GestureDetector(
+              onTap: () => onTapLien(occ.lien.url),
+              child: const Padding(
+                padding: EdgeInsets.only(left: 4, right: 3),
+                child: FaIcon(
+                  FontAwesomeIcons.youtube,
+                  size: 15,
+                  color: Color(0xFFFF0000),
+                ),
+              ),
+            ),
+          ),
+        );
+      } else {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: GestureDetector(
+              onTap: () => onTapLien(occ.lien.url),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4, right: 3),
+                child: Icon(
+                  Icons.open_in_new_rounded,
+                  size: 14,
+                  color: couleurLien,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      indexCourant = occ.fin;
+    }
+
+    // 4. Texte après le dernier lien
+    if (indexCourant < texte.length) {
+      final apres = texte.substring(indexCourant);
+      spans.addAll(_construireSpansSaillancePerceptive(apres, styleBase, isDark));
+    }
+
+    return spans;
+  }
+
+  // ── Ouverture universelle des liens hypertextes et vidéo (YouTube, Web, etc.) ──
+  Future<void> _ouvrirLien(String url) async {
+    final urlPropre = url.trim();
+    if (urlPropre.isEmpty) return;
+
+    HapticFeedback.lightImpact();
+
+    String urlFinale = urlPropre;
+    if (urlFinale.startsWith('/')) {
+      urlFinale = 'https://agridigitale.net$urlFinale';
+    } else if (!urlFinale.startsWith('http://') &&
+        !urlFinale.startsWith('https://') &&
+        !urlFinale.startsWith('tel:') &&
+        !urlFinale.startsWith('mailto:')) {
+      urlFinale = 'https://$urlFinale';
+    }
+
+    try {
+      final uri = Uri.parse(urlFinale);
+      final lance = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!lance) {
+        await launchUrl(uri, mode: LaunchMode.platformDefault);
+      }
+    } catch (e) {
+      debugPrint('[Lien] Erreur lors de l’ouverture : $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Impossible d\'ouvrir le lien : $urlPropre'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  // ── Rendu des blocs de texte avec typographie branche 1, liens cliquables, chunking et saillance ──
   Widget _buildBlocTexte(BlocArticle bloc, bool isDark) {
     final styleBase = _stylePourBloc(bloc.type, isDark);
 
@@ -945,25 +1296,55 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
 
         // Bloc en cours de lecture audio : effet karaoké mot par mot directement dans l'article
         if (estBlocActuel) {
+          _disposeKaraokeRecognizers();
           final spans = <InlineSpan>[];
           for (int i = 0; i < bloc.mots.length; i++) {
+            final mot = bloc.mots[i];
             final estMotActuel = (i == indexMotActuel);
             final estPasse = (i < indexMotActuel);
 
+            // Vérifier si ce mot appartient à un lien
+            LienArticle? lienDuMot;
+            for (final l in bloc.liens) {
+              final pattern = _creerPatternPourLien(l.texte.trim());
+              for (final m in pattern.allMatches(bloc.texte)) {
+                if (mot.debut >= m.start && mot.fin <= m.end) {
+                  lienDuMot = l;
+                  break;
+                }
+              }
+              if (lienDuMot != null) break;
+            }
+
+            final styleMot = estMotActuel
+                ? styleBase.copyWith(
+                    backgroundColor: (isDark ? AppColors.vertClair : AppColors.vertPrimaire).withValues(alpha: 0.32),
+                    color: isDark ? Colors.white : AppColors.vertFonce,
+                    fontWeight: FontWeight.w900,
+                    decoration: lienDuMot != null ? TextDecoration.underline : null,
+                  )
+                : estPasse
+                    ? styleBase.copyWith(
+                        color: isDark ? AppColors.texteSombreFort : AppColors.texteFort,
+                        decoration: lienDuMot != null ? TextDecoration.underline : null,
+                      )
+                    : styleBase.copyWith(
+                        color: (isDark ? AppColors.texteSombreFort : AppColors.texteFort).withValues(alpha: 0.75),
+                        decoration: lienDuMot != null ? TextDecoration.underline : null,
+                      );
+
+            TapGestureRecognizer? recognizer;
+            if (lienDuMot != null) {
+              final r = TapGestureRecognizer()..onTap = () => _ouvrirLien(lienDuMot!.url);
+              _karaokeRecognizers.add(r);
+              recognizer = r;
+            }
+
             spans.add(
               TextSpan(
-                text: bloc.mots[i].mot + (i < bloc.mots.length - 1 ? ' ' : ''),
-                style: estMotActuel
-                    ? styleBase.copyWith(
-                        backgroundColor: (isDark ? AppColors.vertClair : AppColors.vertPrimaire).withValues(alpha: 0.32),
-                        color: isDark ? Colors.white : AppColors.vertFonce,
-                        fontWeight: FontWeight.w900,
-                      )
-                    : estPasse
-                        ? styleBase.copyWith(color: isDark ? AppColors.texteSombreFort : AppColors.texteFort)
-                        : styleBase.copyWith(
-                            color: (isDark ? AppColors.texteSombreFort : AppColors.texteFort).withValues(alpha: 0.75),
-                          ),
+                text: mot.mot + (i < bloc.mots.length - 1 ? ' ' : ''),
+                style: styleMot,
+                recognizer: recognizer,
               ),
             );
           }
@@ -994,7 +1375,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
           );
         }
 
-        // Bloc inactif (lecture visuelle normale avec saillance perceptive et chunking)
+        // Bloc inactif (lecture visuelle normale avec liens cliquables, saillance perceptive et chunking)
         switch (bloc.type) {
           case TypeBlocArticle.titre:
             return Padding(
@@ -1020,16 +1401,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
             return Padding(
               key: bloc.key,
               padding: const EdgeInsets.only(bottom: 14),
-              child: Text.rich(
-                TextSpan(
-                  children: _construireSpansSaillancePerceptive(
-                    bloc.texte,
-                    styleBase,
-                    isDark,
-                  ),
-                ),
-                style: styleBase,
+              child: TexteRicheAvecLiens(
+                texte: bloc.texte,
+                liens: bloc.liens,
+                styleBase: styleBase,
+                isDark: isDark,
                 textAlign: TextAlign.justify,
+                onTapLien: _ouvrirLien,
               ),
             );
         }
@@ -1090,10 +1468,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          Text(
-            bloc.texte,
-            style: style,
+          TexteRicheAvecLiens(
+            texte: bloc.texte,
+            liens: bloc.liens,
+            styleBase: style,
+            isDark: isDark,
             textAlign: TextAlign.justify,
+            onTapLien: _ouvrirLien,
           ),
         ],
       ),
@@ -1118,9 +1499,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
             ),
           ),
           Expanded(
-            child: Text(
-              bloc.texte,
-              style: style,
+            child: TexteRicheAvecLiens(
+              texte: bloc.texte,
+              liens: bloc.liens,
+              styleBase: style,
+              isDark: isDark,
+              textAlign: TextAlign.start,
+              onTapLien: _ouvrirLien,
             ),
           ),
         ],
@@ -1177,10 +1562,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            bloc.texte,
-            style: style,
+          TexteRicheAvecLiens(
+            texte: bloc.texte,
+            liens: bloc.liens,
+            styleBase: style,
+            isDark: isDark,
             textAlign: TextAlign.justify,
+            onTapLien: _ouvrirLien,
           ),
         ],
       ),
@@ -1207,9 +1595,13 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
             ),
           ),
           Expanded(
-            child: Text(
-              textePropre,
-              style: style,
+            child: TexteRicheAvecLiens(
+              texte: textePropre,
+              liens: bloc.liens,
+              styleBase: style,
+              isDark: isDark,
+              textAlign: TextAlign.start,
+              onTapLien: _ouvrirLien,
             ),
           ),
         ],
@@ -3055,6 +3447,163 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+// ── Widget spécialisé pour le rendu de texte avec liens cliquables et bouton vidéo ──
+class TexteRicheAvecLiens extends StatefulWidget {
+  final String texte;
+  final List<LienArticle> liens;
+  final TextStyle styleBase;
+  final bool isDark;
+  final TextAlign textAlign;
+  final void Function(String url) onTapLien;
+
+  const TexteRicheAvecLiens({
+    super.key,
+    required this.texte,
+    required this.liens,
+    required this.styleBase,
+    required this.isDark,
+    this.textAlign = TextAlign.justify,
+    required this.onTapLien,
+  });
+
+  @override
+  State<TexteRicheAvecLiens> createState() => _TexteRicheAvecLiensState();
+}
+
+class _TexteRicheAvecLiensState extends State<TexteRicheAvecLiens> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _disposeRecognizers();
+
+    final spans = _ArticleDetailScreenState._construireSpansAvecLiensEtSaillance(
+      texte: widget.texte,
+      liens: widget.liens,
+      styleBase: widget.styleBase,
+      isDark: widget.isDark,
+      onTapLien: widget.onTapLien,
+      recognizers: _recognizers,
+    );
+
+    LienArticle? lienYoutube;
+    for (final l in widget.liens) {
+      if (l.estYoutube) {
+        lienYoutube = l;
+        break;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text.rich(
+          TextSpan(children: spans),
+          style: widget.styleBase,
+          textAlign: widget.textAlign,
+        ),
+        if (lienYoutube != null) ...[
+          const SizedBox(height: 10),
+          _buildBoutonYoutube(lienYoutube, widget.isDark),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBoutonYoutube(LienArticle lien, bool isDark) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => widget.onTapLien(lien.url),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF2A1515) : const Color(0xFFFFF2F2),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: const Color(0xFFFF0000).withValues(alpha: isDark ? 0.4 : 0.25),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.red.withValues(alpha: 0.06),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFF0000),
+                  shape: BoxShape.circle,
+                ),
+                child: const FaIcon(
+                  FontAwesomeIcons.play,
+                  color: Colors.white,
+                  size: 11,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'REGARDER SUR YOUTUBE',
+                      style: GoogleFonts.inter(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: const Color(0xFFFF0000),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      lien.texte,
+                      style: GoogleFonts.inter(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? AppColors.texteSombreFort : AppColors.texteFort,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: isDark ? Colors.red.shade300 : const Color(0xFFFF0000),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

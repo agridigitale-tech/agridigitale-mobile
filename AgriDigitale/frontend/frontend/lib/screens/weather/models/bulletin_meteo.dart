@@ -53,9 +53,111 @@ class RegionMeteo {
   }
 }
 
+/// Modèle pour les prévisions météorologiques d'un jour spécifique (incluant samedi et dimanche)
+class PrevisionJour {
+  final DateTime date;
+  final double tempMin;
+  final double tempMax;
+  final int weatherCode;
+  final String condition;
+  final String icone; // 'soleil', 'nuage', 'orage', 'pluie', 'eclaircie'
+  final int probabilitePluie; // en % (ex: 20%)
+  final double pluieMm; // en mm
+
+  const PrevisionJour({
+    required this.date,
+    required this.tempMin,
+    required this.tempMax,
+    required this.weatherCode,
+    required this.condition,
+    required this.icone,
+    this.probabilitePluie = 0,
+    this.pluieMm = 0.0,
+  });
+
+  bool get estAujourdhui {
+    final now = DateTime.now();
+    return date.year == now.year && date.month == now.month && date.day == now.day;
+  }
+
+  bool get estWeekEnd {
+    return date.weekday == DateTime.saturday || date.weekday == DateTime.sunday;
+  }
+
+  String get nomJourCourt {
+    switch (date.weekday) {
+      case DateTime.monday:
+        return 'Lun';
+      case DateTime.tuesday:
+        return 'Mar';
+      case DateTime.wednesday:
+        return 'Mer';
+      case DateTime.thursday:
+        return 'Jeu';
+      case DateTime.friday:
+        return 'Ven';
+      case DateTime.saturday:
+        return 'Sam';
+      case DateTime.sunday:
+        return 'Dim';
+      default:
+        return '';
+    }
+  }
+
+  String get nomJourComplet {
+    if (estAujourdhui) return "Aujourd'hui";
+    switch (date.weekday) {
+      case DateTime.monday:
+        return 'Lundi';
+      case DateTime.tuesday:
+        return 'Mardi';
+      case DateTime.wednesday:
+        return 'Mercredi';
+      case DateTime.thursday:
+        return 'Jeudi';
+      case DateTime.friday:
+        return 'Vendredi';
+      case DateTime.saturday:
+        return 'Samedi';
+      case DateTime.sunday:
+        return 'Dimanche';
+      default:
+        return '';
+    }
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'date': date.toIso8601String(),
+      'tempMin': tempMin,
+      'tempMax': tempMax,
+      'weatherCode': weatherCode,
+      'condition': condition,
+      'icone': icone,
+      'probabilitePluie': probabilitePluie,
+      'pluieMm': pluieMm,
+    };
+  }
+
+  factory PrevisionJour.fromMap(Map<String, dynamic> map) {
+    return PrevisionJour(
+      date: DateTime.tryParse(map['date']?.toString() ?? '') ?? DateTime.now(),
+      tempMin: (map['tempMin'] as num?)?.toDouble() ?? 22.0,
+      tempMax: (map['tempMax'] as num?)?.toDouble() ?? 33.0,
+      weatherCode: (map['weatherCode'] as num?)?.toInt() ?? 0,
+      condition: map['condition']?.toString() ?? 'Ensoleillé',
+      icone: map['icone']?.toString() ?? 'soleil',
+      probabilitePluie: (map['probabilitePluie'] as num?)?.toInt() ?? 0,
+      pluieMm: (map['pluieMm'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
 class BulletinMeteo {
   final String id;
   final DateTime date;
+  final DateTime? dateBulletinOfficiel;
   final String titre;
   final String description;
   final String resumeMatin;
@@ -66,10 +168,12 @@ class BulletinMeteo {
   final String conseilAgricole;
   final String imageUrl;
   final List<RegionMeteo> regions;
+  final List<PrevisionJour> previsionsSemaine;
 
   const BulletinMeteo({
     required this.id,
     required this.date,
+    this.dateBulletinOfficiel,
     required this.titre,
     required this.description,
     required this.resumeMatin,
@@ -80,11 +184,13 @@ class BulletinMeteo {
     required this.conseilAgricole,
     required this.imageUrl,
     required this.regions,
+    this.previsionsSemaine = const [],
   });
 
   BulletinMeteo copyWith({
     String? id,
     DateTime? date,
+    DateTime? dateBulletinOfficiel,
     String? titre,
     String? description,
     String? resumeMatin,
@@ -95,10 +201,12 @@ class BulletinMeteo {
     String? conseilAgricole,
     String? imageUrl,
     List<RegionMeteo>? regions,
+    List<PrevisionJour>? previsionsSemaine,
   }) {
     return BulletinMeteo(
       id: id ?? this.id,
       date: date ?? this.date,
+      dateBulletinOfficiel: dateBulletinOfficiel ?? this.dateBulletinOfficiel,
       titre: titre ?? this.titre,
       description: description ?? this.description,
       resumeMatin: resumeMatin ?? this.resumeMatin,
@@ -109,6 +217,7 @@ class BulletinMeteo {
       conseilAgricole: conseilAgricole ?? this.conseilAgricole,
       imageUrl: imageUrl ?? this.imageUrl,
       regions: regions ?? this.regions,
+      previsionsSemaine: previsionsSemaine ?? this.previsionsSemaine,
     );
   }
 
@@ -180,9 +289,19 @@ class BulletinMeteo {
       listRegions = regionsParDefaut;
     }
 
+    final rawDateOfficielle = json['dateBulletin'] ?? json['dateMiseAJour'];
+    DateTime? dateOfficielle = rawDateOfficielle != null ? DateTime.tryParse(rawDateOfficielle.toString()) : null;
+
+    List<PrevisionJour> listPrevisions = [];
+    final rawPrevisions = json['previsions'];
+    if (rawPrevisions is List && rawPrevisions.isNotEmpty) {
+      listPrevisions = rawPrevisions.map((p) => PrevisionJour.fromMap(p as Map<String, dynamic>)).toList();
+    }
+
     return BulletinMeteo(
       id: json['_id']?.toString() ?? DateTime.now().toIso8601String().substring(0, 10),
       date: json['dateMiseAJour'] != null ? DateTime.tryParse(json['dateMiseAJour'].toString()) ?? DateTime.now() : DateTime.now(),
+      dateBulletinOfficiel: dateOfficielle,
       titre: json['zone'] ?? 'Bulletin agro-météorologique officiel',
       description: json['description'] ?? 'Bulletin météo officiel',
       resumeMatin: json['resumeMatin'] ??
@@ -197,6 +316,7 @@ class BulletinMeteo {
           'Maritime & Plateaux : Attention aux orages pour les traitements et séchages. Régions Nord : Temps chaud favorable aux récoltes.',
       imageUrl: urlImage,
       regions: listRegions,
+      previsionsSemaine: listPrevisions,
     );
   }
 
@@ -214,9 +334,22 @@ class BulletinMeteo {
       listRegions = regionsParDefaut;
     }
 
+    List<PrevisionJour> listPrevisions = [];
+    final previsionsStr = row['previsionsJson'] as String?;
+    if (previsionsStr != null && previsionsStr.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(previsionsStr) as List;
+        listPrevisions = decoded.map((e) => PrevisionJour.fromMap(e as Map<String, dynamic>)).toList();
+      } catch (_) {}
+    }
+
+    final rawDateOfficielle = row['dateBulletinOfficiel'] as String?;
+    DateTime? dateOfficielle = rawDateOfficielle != null ? DateTime.tryParse(rawDateOfficielle) : null;
+
     return BulletinMeteo(
       id: row['id']?.toString() ?? '',
       date: DateTime.tryParse(row['date']?.toString() ?? '') ?? DateTime.now(),
+      dateBulletinOfficiel: dateOfficielle,
       titre: row['titre']?.toString() ?? 'Bulletin agro-météorologique',
       description: '',
       resumeMatin: row['resumeMatin']?.toString() ?? '',
@@ -227,6 +360,7 @@ class BulletinMeteo {
       conseilAgricole: row['conseilAgricole']?.toString() ?? '',
       imageUrl: row['imageUrl']?.toString() ?? '',
       regions: listRegions,
+      previsionsSemaine: listPrevisions,
     );
   }
 
@@ -234,6 +368,7 @@ class BulletinMeteo {
     return {
       'id': id,
       'date': date.toIso8601String(),
+      'dateBulletinOfficiel': dateBulletinOfficiel?.toIso8601String(),
       'titre': titre,
       'resumeMatin': resumeMatin,
       'resumeApresMidi': resumeApresMidi,
@@ -241,6 +376,7 @@ class BulletinMeteo {
       'tempMax': tempMax,
       'conseilAgricole': conseilAgricole,
       'regionsJson': jsonEncode(regions.map((r) => r.toMap()).toList()),
+      'previsionsJson': jsonEncode(previsionsSemaine.map((p) => p.toMap()).toList()),
       'imageUrl': imageUrl,
       'enregistreAt': DateTime.now().millisecondsSinceEpoch,
     };

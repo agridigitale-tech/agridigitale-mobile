@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../core/constants.dart';
 import '../core/design/app_colors.dart';
 
 /// Helper pour associer intelligemment chaque denrée agricole à sa vraie photo
@@ -94,7 +95,7 @@ class ProduitImageHelper {
     // 2. Si un chemin d'asset local, fichier ou URL http est déjà spécifié
     if (iconeOuImage != null && iconeOuImage.isNotEmpty) {
       if (iconeOuImage.startsWith('/uploads/')) {
-        return 'https://agridigitale-mobile.onrender.com$iconeOuImage';
+        return '${AppConstants.serverOrigin}$iconeOuImage';
       }
       if (iconeOuImage.startsWith('http') ||
           iconeOuImage.startsWith('assets/') ||
