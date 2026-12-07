@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -33,7 +34,8 @@ class QuizGameplayScreen extends StatefulWidget {
   State<QuizGameplayScreen> createState() => _QuizGameplayScreenState();
 }
 
-class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProviderStateMixin {
+class _QuizGameplayScreenState extends State<QuizGameplayScreen>
+    with TickerProviderStateMixin {
   final _gameService = QuizGameService();
   final _soundService = QuizSoundService();
   final FlutterTts _tts = FlutterTts();
@@ -42,6 +44,7 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   bool _chargement = true;
   int _questionIndex = 0;
   int _score = 0;
+  int _grainsTotal = 0;
   int? _optionSelectionnee;
   bool _repondu = false;
   int _coeurs = 3;
@@ -63,9 +66,13 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
 
   // Animation de gain d'argent (+5 000 FCFA) lors d'une bonne réponse
   late final AnimationController _coinAnimController;
-  late final Animation<double> _coinRiseAnimation;
-  late final Animation<double> _coinOpacityAnimation;
   bool _afficherGainMonnaie = false;
+  final GlobalKey _cleScene = GlobalKey();
+  final GlobalKey _cleBoutonValider = GlobalKey();
+  final GlobalKey _cleTresorerie = GlobalKey();
+  Offset? _gainDepart;
+  Offset? _gainArrivee;
+  bool _animPerte = false; // true : débit (rouge), false : gain (doré)
 
   // État local de la parcelle
   late ProjetAgricoleState _projet;
@@ -76,16 +83,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
     _ttsActif = _soundService.voiceEnabled;
     _coinAnimController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 850),
+      duration: const Duration(milliseconds: 1600),
     );
-    _coinRiseAnimation = Tween<double>(begin: 18.0, end: -46.0).animate(
-      CurvedAnimation(parent: _coinAnimController, curve: Curves.easeOutCubic),
-    );
-    _coinOpacityAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween<double>(begin: 0.0, end: 1.0), weight: 20),
-      TweenSequenceItem(tween: ConstantTween<double>(1.0), weight: 50),
-      TweenSequenceItem(tween: Tween<double>(begin: 1.0, end: 0.0), weight: 30),
-    ]).animate(_coinAnimController);
     _coinAnimController.addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
         setState(() => _afficherGainMonnaie = false);
@@ -123,9 +122,11 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
       cultureNom: widget.culture.nom,
       etape: widget.etapeNumero,
     );
+    final grains = await _gameService.getTotalGrains();
 
     if (mounted) {
       setState(() {
+        _grainsTotal = grains;
         _questions = liste;
         _chargement = false;
       });
@@ -138,15 +139,21 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   }
 
   void _demarrerChrono() {
-    _timer?.cancel();
     _secondesRestantes = _dureeMaxChrono;
+    _lancerDecompte();
+  }
+
+  // Décompte depuis _secondesRestantes, avec un tic sonore à chaque seconde.
+  void _lancerDecompte() {
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return;
       if (_secondesRestantes > 1) {
         setState(() => _secondesRestantes--);
-        if (_secondesRestantes <= 5) {
-          _soundService.playCountdownBeep();
-        }
+        // Tic discret, puis plus fort sur les 5 dernières secondes.
+        _soundService.playCountdownBeep(
+          volume: _secondesRestantes <= 5 ? 0.9 : 0.35,
+        );
       } else {
         timer.cancel();
         _tempsEcoule();
@@ -216,11 +223,15 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Row(
           children: [
-            const Icon(Icons.lightbulb_rounded, color: Color(0xFFFFD54F), size: 24),
+            const Icon(Icons.lightbulb_rounded,
+                color: Color(0xFFFFD54F), size: 24),
             const SizedBox(width: 8),
             Text(
               'Indice de l\'Agronome',
-              style: GoogleFonts.poppins(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+              style: GoogleFonts.poppins(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16),
             ),
           ],
         ),
@@ -228,14 +239,16 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
           q.explicationReelle.isNotEmpty
               ? '${q.explicationReelle.split('.').first}.'
               : 'Analysez les besoins physiologiques fondamentaux de la culture.',
-          style: GoogleFonts.poppins(color: Colors.white70, fontSize: 13, height: 1.4),
+          style: GoogleFonts.poppins(
+              color: Colors.white70, fontSize: 13, height: 1.4),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(
               'Compris',
-              style: GoogleFonts.poppins(color: const Color(0xFF00E676), fontWeight: FontWeight.w800),
+              style: GoogleFonts.poppins(
+                  color: const Color(0xFF00E676), fontWeight: FontWeight.w800),
             ),
           ),
         ],
@@ -259,14 +272,18 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
 
     final q = _questions[_questionIndex];
     final int index = _optionSelectionnee ?? -1;
-    final bool estCorrect = (index >= 0 && index < q.options.length && q.options[index].correct);
+    final bool estCorrect =
+        (index >= 0 && index < q.options.length && q.options[index].correct);
 
     setState(() {
       _repondu = true;
       _ttsEnLecture = false;
       if (estCorrect) {
         _score++;
-        _afficherGainMonnaie = true;
+        _gainDepart = _centreDans(_cleBoutonValider);
+        _gainArrivee = _centreDans(_cleTresorerie);
+        _afficherGainMonnaie = _gainDepart != null && _gainArrivee != null;
+        _animPerte = false;
         _coinAnimController.forward(from: 0.0);
         // Effet sonore de gain d'argent / réussite
         _soundService.playCoin();
@@ -278,9 +295,19 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
       } else {
         _soundService.playWrong();
         _soundService.vibrateHeavy();
+        _gainDepart = _centreDans(_cleBoutonValider);
+        _gainArrivee = _centreDans(_cleTresorerie);
+        _afficherGainMonnaie = _gainDepart != null && _gainArrivee != null;
+        _animPerte = true;
+        _coinAnimController.forward(from: 0.0);
+        // Débit de 3 000 FCFA : son de pièces qui quittent le compte, après le buzzer.
+        Future.delayed(const Duration(milliseconds: 350), () {
+          if (mounted) _soundService.playMoneyLoss();
+        });
         _coeurs = (_coeurs - 1).clamp(0, 3);
         _projet = _projet.copyWith(
-          santeCulture: (_projet.santeCulture + q.santeCultureImpact).clamp(10, 100),
+          santeCulture:
+              (_projet.santeCulture + q.santeCultureImpact).clamp(10, 100),
           tresorerieFCFA: (_projet.tresorerieFCFA - 3000).clamp(0, 9999999),
         );
       }
@@ -318,14 +345,22 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   Future<void> _terminerEtape() async {
     _timer?.cancel();
     final int scoreFinal = _score;
-    final int etoiles = scoreFinal >= 9 ? 3 : scoreFinal >= 7 ? 2 : scoreFinal >= 6 ? 1 : 0;
+    final int etoiles = scoreFinal >= 9
+        ? 3
+        : scoreFinal >= 7
+            ? 2
+            : scoreFinal >= 6
+                ? 1
+                : 0;
     final bool reussie = scoreFinal >= 6;
 
     final Map<int, int> nouveauxScores = Map.from(_projet.scoresParEtape);
-    nouveauxScores[widget.etapeNumero] = math.max(nouveauxScores[widget.etapeNumero] ?? 0, scoreFinal);
+    nouveauxScores[widget.etapeNumero] =
+        math.max(nouveauxScores[widget.etapeNumero] ?? 0, scoreFinal);
 
     final Map<int, int> nouvellesEtoiles = Map.from(_projet.etoilesParEtape);
-    nouvellesEtoiles[widget.etapeNumero] = math.max(nouvellesEtoiles[widget.etapeNumero] ?? 0, etoiles);
+    nouvellesEtoiles[widget.etapeNumero] =
+        math.max(nouvellesEtoiles[widget.etapeNumero] ?? 0, etoiles);
 
     int prochaineEtape = _projet.etapeActuelle;
     if (reussie && widget.etapeNumero == _projet.etapeActuelle) {
@@ -364,70 +399,147 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
 
   void _afficherDialoguePause() {
     _timer?.cancel();
-    showDialog(
+    showGeneralDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF0C381E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Center(
-          child: Text(
-            'Partie en Pause',
-            style: GoogleFonts.poppins(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18),
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 280),
+      pageBuilder: (dialogContext, _, __) => Stack(
+        children: [
+          // Floute tout l'écran de jeu derrière la carte.
+          Positioned.fill(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
+            ),
           ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.pause_circle_filled_rounded, color: Color(0xFF00E676), size: 48),
-            const SizedBox(height: 14),
-            Text(
-              'Prenez le temps d\'analyser votre stratégie agronomique.',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(color: Colors.white70, fontSize: 13),
+          Center(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.9, end: 1),
+              duration: const Duration(milliseconds: 380),
+              curve: Curves.easeOutBack,
+              builder: (_, scale, child) =>
+                  Transform.scale(scale: scale, child: child),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      padding: const EdgeInsets.fromLTRB(22, 26, 22, 20),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Colors.white.withValues(alpha: 0.24),
+                            Colors.white.withValues(alpha: 0.08),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.35),
+                            width: 1.2),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 68,
+                              height: 68,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white.withValues(alpha: 0.16),
+                                border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.4)),
+                              ),
+                              child: const Icon(Icons.pause_rounded,
+                                  color: Colors.white, size: 38),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Partie en pause',
+                              style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 20),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Prenez le temps d\'analyser votre stratégie agronomique.',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.poppins(
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                  fontSize: 13),
+                            ),
+                            const SizedBox(height: 22),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      side: BorderSide(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.5)),
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 13),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(16)),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.pop(dialogContext);
+                                      Navigator.pop(
+                                          context); // Quitter vers la carte
+                                    },
+                                    child: Text('Quitter',
+                                        style: GoogleFonts.poppins(
+                                            fontWeight: FontWeight.w700)),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF2E7D32),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 13),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(16)),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.pop(dialogContext);
+                                      // Relance du chrono avec les secondes restantes
+                                      if (!_repondu) _lancerDecompte();
+                                    },
+                                    child: Text('Reprendre',
+                                        style: GoogleFonts.poppins(
+                                            fontWeight: FontWeight.w800)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ],
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white70,
-              side: const BorderSide(color: Colors.white30),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-              Navigator.pop(context); // Quitter vers la carte
-            },
-            child: Text('Quitter', style: GoogleFonts.poppins(fontWeight: FontWeight.w700)),
-          ),
-          const SizedBox(width: 8),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2E7D32),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-              if (!_repondu) {
-                // Relance du chrono avec les secondes restantes
-                _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-                  if (!mounted) return;
-                  if (_secondesRestantes > 1) {
-                    setState(() => _secondesRestantes--);
-                  } else {
-                    timer.cancel();
-                    _tempsEcoule();
-                  }
-                });
-              }
-            },
-            child: Text('Reprendre', style: GoogleFonts.poppins(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
+      transitionBuilder: (_, animation, __, child) =>
+          FadeTransition(opacity: animation, child: child),
     );
   }
 
@@ -443,7 +555,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
             Align(
               alignment: Alignment.topRight,
               child: IconButton(
-                icon: const Icon(Icons.close_rounded, color: Colors.white, size: 30),
+                icon: const Icon(Icons.close_rounded,
+                    color: Colors.white, size: 30),
                 onPressed: () => Navigator.pop(context),
               ),
             ),
@@ -458,7 +571,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => const Padding(
                       padding: EdgeInsets.all(32),
-                      child: Icon(Icons.broken_image_rounded, color: Colors.white54, size: 64),
+                      child: Icon(Icons.broken_image_rounded,
+                          color: Colors.white54, size: 64),
                     ),
                   ),
                 ),
@@ -487,7 +601,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
     if (_chargement) {
       return const Scaffold(
         backgroundColor: Color(0xFF0F1E11),
-        body: Center(child: CircularProgressIndicator(color: Color(0xFF00E676))),
+        body:
+            Center(child: CircularProgressIndicator(color: Color(0xFF00E676))),
       );
     }
 
@@ -507,7 +622,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
     final q = _questions[_questionIndex];
     final String imagePath = q.getImagePathResolution();
     final size = MediaQuery.sizeOf(context);
-    final double usableHeight = size.height - MediaQuery.paddingOf(context).vertical;
+    final double usableHeight =
+        size.height - MediaQuery.paddingOf(context).vertical;
     final bool isCompact = usableHeight < 660;
     final bool isVeryCompact = usableHeight < 580;
     final bool isNarrow = size.width < 365;
@@ -515,6 +631,7 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
     return Scaffold(
       backgroundColor: const Color(0xFF0A2212),
       body: Stack(
+        key: _cleScene,
         children: [
           // ── 1. FOND PANORAMIQUE ULTRA-RÉALISTE ──
           Positioned.fill(
@@ -536,7 +653,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                 _buildTopBarHUD(isCompact: isCompact, isNarrow: isNarrow),
 
                 // TIMER CIRCULAIRE 30s & BARRE DE PROGRESSION 1/10
-                _buildTimerEtProgression(isCompact: isCompact, isVeryCompact: isVeryCompact),
+                _buildTimerEtProgression(
+                    isCompact: isCompact, isVeryCompact: isVeryCompact),
 
                 // CORPS DÉFILABLE : SCÈNE VISUELLE, QUESTION, OPTIONS, FEEDBACK
                 Expanded(
@@ -588,61 +706,180 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
 
           // ── 3. ANIMATION FLOTTANTE DE GAIN D'ARGENT (+5 000 FCFA) ──
           if (_afficherGainMonnaie)
-            Positioned(
-              top: MediaQuery.paddingOf(context).top + 64,
-              left: 0,
-              right: 0,
+            Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedBuilder(
                   animation: _coinAnimController,
-                  builder: (context, child) {
-                    return Transform.translate(
-                      offset: Offset(0, _coinRiseAnimation.value),
-                      child: Opacity(
-                        opacity: _coinOpacityAnimation.value,
-                        child: child,
-                      ),
-                    );
-                  },
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFFFD54F), Color(0xFFFFA000)],
-                        ),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: Colors.white, width: 1.8),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFFFD54F).withValues(alpha: 0.75),
-                            blurRadius: 16,
-                            spreadRadius: 2,
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.monetization_on_rounded, color: Color(0xFF4E270E), size: 22),
-                          const SizedBox(width: 6),
-                          Text(
-                            '+5 000 FCFA',
-                            style: GoogleFonts.poppins(
-                              color: const Color(0xFF3E1F08),
-                              fontWeight: FontWeight.w900,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  builder: (context, _) => _buildGainMonnaie(
+                    _coinAnimController.value,
+                    _gainDepart!,
+                    _gainArrivee!,
                   ),
                 ),
               ),
             ),
         ],
       ),
+    );
+  }
+
+  // Centre d'un widget repéré par [cle], exprimé dans le repère de la scène.
+  Offset? _centreDans(GlobalKey cle) {
+    final box = cle.currentContext?.findRenderObject() as RenderBox?;
+    final scene = _cleScene.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || scene == null || !box.attached) return null;
+    return box.localToGlobal(box.size.center(Offset.zero), ancestor: scene);
+  }
+
+  // Réaction du badge trésorerie à l'arrivée des pièces (fin de l'animation) :
+  // pulsation pour un gain, tremblement rouge pour une perte.
+  Widget _reactionTresorerie(Widget badge) {
+    if (!_afficherGainMonnaie) return badge;
+    final double p =
+        ((_coinAnimController.value - 0.45) / 0.55).clamp(0.0, 1.0);
+    final double bosse = math.sin(p * math.pi);
+    if (!_animPerte) {
+      return Transform.scale(scale: 1 + 0.16 * bosse, child: badge);
+    }
+    return Transform.translate(
+      offset: Offset(7 * bosse * math.sin(p * math.pi * 8), 0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFFFF1744).withValues(alpha: 0.75 * bosse),
+              blurRadius: 16,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        child: ColorFiltered(
+          colorFilter: ColorFilter.mode(
+            const Color(0xFFD50000).withValues(alpha: 0.55 * bosse),
+            BlendMode.srcATop,
+          ),
+          child: badge,
+        ),
+      ),
+    );
+  }
+
+  // Gain / perte d'argent : « +5 000 FCFA » (doré) ou « −3 000 FCFA » (rouge)
+  // jaillit du bouton Valider, puis une file de pièces vole en courbe jusqu'au
+  // badge trésorerie en haut.
+  Widget _buildGainMonnaie(double t, Offset depart, Offset arrivee) {
+    final bool perte = _animPerte;
+    final int nbPieces = perte ? 6 : 10;
+    final List<Color> couleursPiece = perte
+        ? const [Color(0xFFFF8A80), Color(0xFFE53935), Color(0xFF7F0000)]
+        : const [Color(0xFFFFF59D), Color(0xFFFFB300), Color(0xFFE65100)];
+    final Color lueur =
+        perte ? const Color(0xFFFF1744) : const Color(0xFFFFC107);
+    const double tailleP = 24;
+    final List<Widget> pieces = [];
+
+    for (int i = 0; i < nbPieces; i++) {
+      final double debut = i * 0.045;
+      final double brut = ((t - debut) / 0.55).clamp(0.0, 1.0);
+      if (brut <= 0 || brut >= 1) continue;
+      final double p = Curves.easeInOutCubic.transform(brut);
+
+      // Courbe de Bézier quadratique, alternée à gauche/droite pour un effet de gerbe.
+      final Offset milieu = Offset.lerp(depart, arrivee, 0.5)!;
+      final double cote = (i.isEven ? 1 : -1) * (70.0 + (i % 3) * 30);
+      final Offset controle = milieu + Offset(cote, 40);
+      final double u = 1 - p;
+      final Offset pos =
+          depart * (u * u) + controle * (2 * u * p) + arrivee * (p * p);
+
+      final double echelle =
+          brut < 0.2 ? 0.5 + 2.75 * brut : 1.05 - 0.45 * ((brut - 0.2) / 0.8);
+      final double flip = math.cos(brut * math.pi * 5 + i).abs() * 0.8 + 0.2;
+
+      pieces.add(Positioned(
+        left: pos.dx - tailleP / 2,
+        top: pos.dy - tailleP / 2,
+        child: Opacity(
+          opacity: brut > 0.9 ? (1 - brut) * 10 : 1,
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.diagonal3Values(echelle * flip, echelle, 1),
+            child: Container(
+              width: tailleP,
+              height: tailleP,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: couleursPiece,
+                ),
+                border: Border.all(color: const Color(0xFFFFF8E1), width: 1.2),
+                boxShadow: [
+                  BoxShadow(
+                      color: lueur.withValues(alpha: 0.7), blurRadius: 10),
+                ],
+              ),
+              child: Icon(
+                perte ? Icons.remove_rounded : Icons.attach_money_rounded,
+                size: 15,
+                color: perte ? Colors.white : const Color(0xFF6D3B00),
+              ),
+            ),
+          ),
+        ),
+      ));
+    }
+
+    // Étiquette « +5 000 FCFA » : rebond au-dessus du bouton puis légère montée.
+    final double apparition =
+        Curves.elasticOut.transform((t / 0.35).clamp(0.0, 1.0));
+    final double disparition = ((t - 0.45) / 0.2).clamp(0.0, 1.0);
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          top:
+              depart.dy - 70 - 30 * Curves.easeOut.transform(t.clamp(0.0, 1.0)),
+          child: Center(
+            child: Opacity(
+              opacity: 1 - disparition,
+              child: Transform.scale(
+                scale: apparition,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                        colors: perte
+                            ? const [Color(0xFFFF5252), Color(0xFFC62828)]
+                            : const [Color(0xFFFFD54F), Color(0xFFFFA000)]),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: Colors.white, width: 1.8),
+                    boxShadow: [
+                      BoxShadow(
+                          color: lueur.withValues(alpha: 0.8), blurRadius: 18),
+                    ],
+                  ),
+                  child: Text(
+                    perte ? '−3 000 FCFA' : '+5 000 FCFA',
+                    style: GoogleFonts.poppins(
+                      color: perte ? Colors.white : const Color(0xFF3E1F08),
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ...pieces,
+      ],
     );
   }
 
@@ -683,7 +920,7 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  (_projet.tresorerieFCFA / 1000).toStringAsFixed(0),
+                  '$_grainsTotal',
                   style: GoogleFonts.poppins(
                     color: Colors.white,
                     fontWeight: FontWeight.w900,
@@ -699,10 +936,59 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                     shape: BoxShape.circle,
                   ),
                   child: const Center(
-                    child: Icon(Icons.add_rounded, size: 14, color: Color(0xFF0A2E14)),
+                    child: Icon(Icons.add_rounded,
+                        size: 14, color: Color(0xFF0A2E14)),
                   ),
                 ),
               ],
+            ),
+          ),
+
+          // BADGE TRÉSORERIE DU PROJET (FCFA), distincte des pièces d'or
+          Flexible(
+            child: AnimatedBuilder(
+              animation: _coinAnimController,
+              builder: (_, enfant) => _reactionTresorerie(enfant!),
+              child: Container(
+                key: _cleTresorerie,
+                margin: const EdgeInsets.symmetric(horizontal: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0C4D28).withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(24),
+                  border:
+                      Border.all(color: const Color(0xFF2E7D32), width: 1.2),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.account_balance_wallet_rounded,
+                        color: Color(0xFF00E676),
+                        size: 16,
+                      ),
+                      const SizedBox(width: 6),
+                      // Le montant défile jusqu'à la nouvelle valeur après un gain/une perte.
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(end: _projet.tresorerieFCFA.toDouble()),
+                        duration: const Duration(milliseconds: 1200),
+                        curve: Curves.easeOutCubic,
+                        builder: (_, valeur, __) => Text(
+                          '${(valeur / 1000).toStringAsFixed(0)}k FCFA',
+                          style: GoogleFonts.poppins(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
 
@@ -774,8 +1060,10 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   // ════════════════════════════════════════════════════════════
   // 2. TIMER CIRCULAIRE 30s & BARRE DE PROGRESSION 1/10
   // ════════════════════════════════════════════════════════════
-  Widget _buildTimerEtProgression({bool isCompact = false, bool isVeryCompact = false}) {
-    final double fractionTemps = (_secondesRestantes / _dureeMaxChrono).clamp(0.0, 1.0);
+  Widget _buildTimerEtProgression(
+      {bool isCompact = false, bool isVeryCompact = false}) {
+    final double fractionTemps =
+        (_secondesRestantes / _dureeMaxChrono).clamp(0.0, 1.0);
     final bool estAlerte = _secondesRestantes <= 5;
     final double timerSize = isVeryCompact ? 44 : (isCompact ? 50 : 78);
 
@@ -838,7 +1126,9 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                 Icon(
                   Icons.timer_outlined,
                   size: 15,
-                  color: estAlerte ? const Color(0xFFFF5252) : const Color(0xFF76FF03),
+                  color: estAlerte
+                      ? const Color(0xFFFF5252)
+                      : const Color(0xFF76FF03),
                 ),
               if (!isCompact) const SizedBox(height: 1),
               Text(
@@ -873,7 +1163,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
               color: Colors.black.withValues(alpha: 0.40),
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
-                widthFactor: ((_questionIndex + 1) / _questions.length).clamp(0.0, 1.0),
+                widthFactor:
+                    ((_questionIndex + 1) / _questions.length).clamp(0.0, 1.0),
                 child: Container(
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
@@ -946,7 +1237,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   }) {
     // Si la question possède une image spécifique (diagnostique, parcelle, ravageur, stade)
     final bool aImageSpecifique = q.imageDiagnostic != null ||
-        (q.culture.toLowerCase().contains('tomate') && q.id.startsWith('MAR_TOM_'));
+        (q.culture.toLowerCase().contains('tomate') &&
+            q.id.startsWith('MAR_TOM_'));
 
     final double imageHeight = isVeryCompact
         ? 92
@@ -985,7 +1277,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
               errorBuilder: (_, __, ___) => Container(
                 color: const Color(0xFF1B3820),
                 child: const Center(
-                  child: Icon(Icons.nature_rounded, color: Color(0xFF81C784), size: 48),
+                  child: Icon(Icons.nature_rounded,
+                      color: Color(0xFF81C784), size: 48),
                 ),
               ),
             ),
@@ -1020,7 +1313,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.agriculture_rounded, size: 14, color: Color(0xFF00E676)),
+                  const Icon(Icons.agriculture_rounded,
+                      size: 14, color: Color(0xFF00E676)),
                   const SizedBox(width: 4),
                   Text(
                     widget.culture.nom,
@@ -1052,7 +1346,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.zoom_in_rounded, size: 14, color: Colors.white),
+                    const Icon(Icons.zoom_in_rounded,
+                        size: 14, color: Colors.white),
                     const SizedBox(width: 4),
                     Text(
                       'Agrandir',
@@ -1073,7 +1368,9 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
             bottom: 8,
             right: 10,
             child: Tooltip(
-              message: _ttsActif ? 'Couper la lecture vocale' : 'Activer la lecture vocale',
+              message: _ttsActif
+                  ? 'Couper la lecture vocale'
+                  : 'Activer la lecture vocale',
               child: InkWell(
                 onTap: _toggleTts,
                 borderRadius: BorderRadius.circular(20),
@@ -1088,7 +1385,9 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: _ttsActif
-                          ? (_ttsEnLecture ? const Color(0xFF00E676) : const Color(0xFFFFD54F))
+                          ? (_ttsEnLecture
+                              ? const Color(0xFF00E676)
+                              : const Color(0xFFFFD54F))
                           : Colors.white70,
                       width: 1.4,
                     ),
@@ -1101,7 +1400,9 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                     ],
                   ),
                   child: Icon(
-                    _ttsActif ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                    _ttsActif
+                        ? Icons.volume_up_rounded
+                        : Icons.volume_off_rounded,
                     color: _ttsActif ? const Color(0xFFFFD54F) : Colors.white,
                     size: 19,
                   ),
@@ -1213,10 +1514,10 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   Widget _buildOptionsCapsules(QuestionQuiz q, {bool isCompact = false}) {
     // 4 Icônes thématiques agricoles pour les pastilles circulaires
     const List<IconData> iconesOptions = [
-      Icons.grass_rounded,        // 1. Agriculture / Végétal
-      Icons.pets_rounded,         // 2. Élevage / Faune
-      Icons.water_drop_rounded,   // 3. Pêche / Eau
-      Icons.shopping_cart_rounded,// 4. Commerce / Marché
+      Icons.grass_rounded, // 1. Agriculture / Végétal
+      Icons.pets_rounded, // 2. Élevage / Faune
+      Icons.water_drop_rounded, // 3. Pêche / Eau
+      Icons.shopping_cart_rounded, // 4. Commerce / Marché
     ];
 
     return Column(
@@ -1322,7 +1623,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                   if (_repondu && opt.correct)
                     const Padding(
                       padding: EdgeInsets.only(right: 10),
-                      child: Icon(Icons.check_circle_rounded, color: Color(0xFF2E7D32), size: 24),
+                      child: Icon(Icons.check_circle_rounded,
+                          color: Color(0xFF2E7D32), size: 24),
                     ),
                 ],
               ),
@@ -1352,7 +1654,9 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
           color: estCorrect ? const Color(0xFF00E676) : const Color(0xFFFF5252),
           width: 1.5,
         ),
-        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10, offset: Offset(0, 4))],
+        boxShadow: const [
+          BoxShadow(color: Colors.black45, blurRadius: 10, offset: Offset(0, 4))
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1396,7 +1700,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
   // ════════════════════════════════════════════════════════════
   // 7. BARRE D'ACTIONS INFÉRIEURE (Joker Indice & Valider >)
   // ════════════════════════════════════════════════════════════
-  Widget _buildBottomActionBar({bool isCompact = false, bool isNarrow = false}) {
+  Widget _buildBottomActionBar(
+      {bool isCompact = false, bool isNarrow = false}) {
     final bool peutValider = (_optionSelectionnee != null);
     final double barHeight = isCompact ? 46 : 54;
 
@@ -1423,7 +1728,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                 color: const Color(0xFF0C4D28).withValues(alpha: 0.90),
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: _indiceUtilise ? Colors.white24 : const Color(0xFF00E676),
+                  color:
+                      _indiceUtilise ? Colors.white24 : const Color(0xFF00E676),
                   width: 1.5,
                 ),
                 boxShadow: [
@@ -1437,7 +1743,8 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
               child: Center(
                 child: Icon(
                   Icons.lightbulb_rounded,
-                  color: _indiceUtilise ? Colors.white38 : const Color(0xFFFFD54F),
+                  color:
+                      _indiceUtilise ? Colors.white38 : const Color(0xFFFFD54F),
                   size: isCompact ? 22 : 26,
                 ),
               ),
@@ -1448,6 +1755,7 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
           // GRAND BOUTON CAPSULE "VALIDER >" / "SUIVANT >"
           Expanded(
             child: SizedBox(
+              key: _cleBoutonValider,
               height: barHeight,
               child: InkWell(
                 onTap: _repondu
@@ -1461,14 +1769,22 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                       colors: _repondu
                           ? [const Color(0xFF00E676), const Color(0xFF1B5E20)]
                           : (peutValider
-                              ? [const Color(0xFF52C41A), const Color(0xFF2E7D32)]
-                              : [const Color(0xFF52C41A).withValues(alpha: 0.4), const Color(0xFF2E7D32).withValues(alpha: 0.4)]),
+                              ? [
+                                  const Color(0xFF52C41A),
+                                  const Color(0xFF2E7D32)
+                                ]
+                              : [
+                                  const Color(0xFF52C41A)
+                                      .withValues(alpha: 0.4),
+                                  const Color(0xFF2E7D32).withValues(alpha: 0.4)
+                                ]),
                     ),
                     borderRadius: BorderRadius.circular(30),
                     boxShadow: peutValider
                         ? [
                             BoxShadow(
-                              color: const Color(0xFF2E7D32).withValues(alpha: 0.5),
+                              color: const Color(0xFF2E7D32)
+                                  .withValues(alpha: 0.5),
                               blurRadius: 10,
                               offset: const Offset(0, 4),
                             ),
@@ -1480,7 +1796,9 @@ class _QuizGameplayScreenState extends State<QuizGameplayScreen> with TickerProv
                     children: [
                       Text(
                         _repondu
-                            ? (_questionIndex + 1 < _questions.length ? 'Suivant' : 'Terminer')
+                            ? (_questionIndex + 1 < _questions.length
+                                ? 'Suivant'
+                                : 'Terminer')
                             : 'Valider',
                         style: GoogleFonts.poppins(
                           color: Colors.white,

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.2.0+27
+version: 2.3.0+28
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -109,13 +109,25 @@ flutter:
     - assets/images/designquizz/crises/
     - assets/images/designquizz/badges/
     - assets/images/designquizz/diagnostics/
-    - assets/images/designquizz/domaines/
     - assets/images/designquizz/etapes/
     - assets/images/designquizz/etapes/maraichage/
     - assets/images/designquizz/etapes/maraichage/tomate/
     - assets/images/designquizz/etapes/vivrier/
     - assets/images/designquizz/etapes/perennes_rente/
     - assets/images/designquizz/etapes/medicinales_aromatiques/
+    - assets/images/designquizz/roadmap/banane_plantain/
+    - assets/images/designquizz/roadmap/concombre/
+    - assets/images/designquizz/roadmap/coton/
+    - assets/images/designquizz/roadmap/curcuma/
+    - assets/images/designquizz/roadmap/gingembre/
+    - assets/images/designquizz/roadmap/gombo/
+    - assets/images/designquizz/roadmap/mais_hybride/
+    - assets/images/designquizz/roadmap/manioc/
+    - assets/images/designquizz/roadmap/oignon/
+    - assets/images/designquizz/roadmap/palmier_huile/
+    - assets/images/designquizz/roadmap/piment/
+    - assets/images/designquizz/roadmap/riz_irrigue/
+    - assets/images/designquizz/roadmap/soja/
     - assets/data/quiz/
     - assets/sounds/
     - assets/sounds/maraichage/

@@ -30,6 +30,7 @@ class QuizSoundService extends ChangeNotifier with WidgetsBindingObserver {
 
   AudioPlayer? _tickPlayer;
   AudioPlayer? _sfxPlayer;
+  AudioPlayer? _pertePlayer;
   AudioPlayer? _bgmPlayer;
   final List<AudioPlayer> _ambianceBeds =
       List.generate(2, (_) => AudioPlayer());
@@ -326,16 +327,16 @@ class QuizSoundService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> playTick() async {
+  Future<void> playTick({double volume = 0.5}) async {
     if (!_soundEnabled) return;
     try {
       final player = _getTickPlayer();
       await player.stop();
-      await player.play(AssetSource('sounds/quiz_clock_tick.wav'), volume: 0.5);
+      await player.play(AssetSource('sounds/quiz_clock_tick.wav'), volume: volume);
     } catch (_) {
       try {
         _tickPlayer = AudioPlayer();
-        await _tickPlayer!.play(AssetSource('sounds/quiz_clock_tick.wav'), volume: 0.5);
+        await _tickPlayer!.play(AssetSource('sounds/quiz_clock_tick.wav'), volume: volume);
       } catch (_) {}
     }
   }
@@ -366,6 +367,17 @@ class QuizSoundService extends ChangeNotifier with WidgetsBindingObserver {
         await _sfxPlayer!.play(AssetSource('sounds/quiz_wrong.wav'), volume: 0.85);
       } catch (_) {}
     }
+  }
+
+  /// Pièces qui sortent du compte : joué sur son propre lecteur pour ne pas
+  /// couper le son « mauvaise réponse ».
+  Future<void> playMoneyLoss() async {
+    if (!_soundEnabled) return;
+    try {
+      _pertePlayer ??= AudioPlayer();
+      await _pertePlayer!.stop();
+      await _pertePlayer!.play(AssetSource('sounds/quiz_money_loss.wav'), volume: 0.9);
+    } catch (_) {}
   }
 
   Future<void> playCoin() async {
@@ -614,7 +626,8 @@ class QuizSoundService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> playClick() async => playTick();
 
-  Future<void> playCountdownBeep() async => playTick();
+  Future<void> playCountdownBeep({double volume = 0.5}) async =>
+      playTick(volume: volume);
 
   /// Coupe immédiatement tous les sons en cours (sans détruire les lecteurs)
   void stopAll() {
@@ -622,6 +635,7 @@ class QuizSoundService extends ChangeNotifier with WidgetsBindingObserver {
     try {
       _tickPlayer?.stop();
       _sfxPlayer?.stop();
+      _pertePlayer?.stop();
     } catch (_) {}
   }
 

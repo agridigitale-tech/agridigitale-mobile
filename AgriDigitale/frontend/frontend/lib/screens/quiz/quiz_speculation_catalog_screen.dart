@@ -165,8 +165,10 @@ class _QuizSpeculationCatalogScreenState extends State<QuizSpeculationCatalogScr
       builder: (context, constraints) {
         final bool isCompact = constraints.maxHeight < 680;
         final bool isNarrow = constraints.maxWidth < 365;
+        // 0.76 : n'afficher que le bas de la bannière ; le haut (~22 %) contient
+        // des boutons dessinés qui doubleraient les vrais boutons.
         final double heroHeight = math.min(
-          constraints.maxWidth * (600 / 941),
+          constraints.maxWidth * (600 / 941) * 0.76,
           constraints.maxHeight * (isCompact ? 0.28 : 0.34),
         );
 
@@ -235,17 +237,10 @@ class _QuizSpeculationCatalogScreenState extends State<QuizSpeculationCatalogScr
                               // et laisser nos vrais boutons bien cadrés sous la barre d'état.
                               Positioned.fill(
                                 top: MediaQuery.paddingOf(context).top * 0.45,
-                                child: ClipRect(
-                                  child: Align(
-                                    alignment: Alignment.bottomCenter,
-                                    heightFactor: 0.83,
-                                    child: Image.asset(
-                                      'assets/images/designquizz/speculations_hero_banner.webp',
-                                      width: constraints.maxWidth,
-                                      fit: BoxFit.cover,
-                                      alignment: Alignment.bottomCenter,
-                                    ),
-                                  ),
+                                child: Image.asset(
+                                  'assets/images/designquizz/speculations_hero_banner.webp',
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.bottomCenter,
                                 ),
                               ),
                               // Vrais boutons Retour (bien cadré) & Pièces d'or fonctionnel

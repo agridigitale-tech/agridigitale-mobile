@@ -3,6 +3,7 @@
 // Gère aussi les deep links (ex: agridigitale://reset-password?token=...).
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -25,6 +26,9 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Edge-to-edge sur toutes les versions Android (déjà imposé dès Android 15 avec
+  // targetSdk 35+) : même rendu partout, équivalent de enableEdgeToEdge().
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
   // Blindage global anti-crash (Anti-Monkey testing & Fuzzing)
   FlutterError.onError = (FlutterErrorDetails details) {
