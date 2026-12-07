@@ -49,9 +49,9 @@
 	<array>
 		<string>remote-notification</string>
 	</array>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>AgriDigitale utilise votre position pour détecter automatiquement votre pays lors de l'inscription.</string>
-	<key>NSLocationAlwaysUsageDescription</key>
-	<string>AgriDigitale utilise votre position pour détecter automatiquement votre pays lors de l'inscription.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>AgriDigitale utilise l'appareil photo pour prendre une photo à joindre (bulletin météo, prix des produits).</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>AgriDigitale accède à vos photos uniquement pour joindre l'image que vous choisissez.</string>
 </dict>
 </plist>
