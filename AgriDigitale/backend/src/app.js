@@ -94,6 +94,11 @@ app.use('/api/bannieres', require('./routes/banniere.routes'));
 app.use('/api/articles/:articleId/commentaires', require('./routes/commentaire.routes'));
 app.use('/uploads', express.static('public/uploads'));
 
+// Politique de confidentialité publique (URL exigée par Google Play et l'App Store)
+app.get(['/politique-de-confidentialite', '/privacy'], (req, res) => {
+  res.sendFile(require('path').join(__dirname, '..', 'public', 'privacy_policy.html'));
+});
+
 // Fallback de persistance : si un fichier n'est pas sur disque (redémarrage Render),
 // le récupérer depuis MongoDB où il a été sauvegardé en base64
 app.get('/uploads/:fichier', async (req, res, next) => {
