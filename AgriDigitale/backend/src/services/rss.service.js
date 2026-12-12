@@ -46,6 +46,9 @@ const urlAbsolue = (url) => {
   if (u === '') return url;
   // Data URI, ancres, protocoles non http → inchangés
   if (/^(data:|blob:|mailto:|tel:|#)/i.test(u)) return u;
+  // URL imbriquée par le site source ("https://x/storage/https://y/...") → garder l'URL interne
+  const imbriquee = u.match(/^https?:\/\/[^/]+\/storage\/(https?:\/\/.+)$/i);
+  if (imbriquee) return urlAbsolue(imbriquee[1]);
   // Déjà absolue → corriger l'ancien domaine .com et le chemin /ck/
   if (/^https?:\/\//i.test(u)) {
     return u
@@ -287,7 +290,7 @@ const recupererFlux = async (tentative = 1) => {
         image = await scrapeOgImage(item.link);
       }
       // Toujours corriger .com → .net (agridigitale.com est down)
-      if (image) image = image.replace('agridigitale.com', 'agridigitale.net');
+      if (image) image = urlAbsolue(image);
 
       // Toujours scraper le contenu complet depuis la page Inertia
       let contenu = '';
@@ -424,4 +427,4 @@ const demarrerScheduler = () => {
   desactiverBannieresExpirees(); // exécution immédiate au démarrage
 };
 
-module.exports = { recupererFlux, demarrerScheduler, mettreAJourContenuArticles, scrapeContenuInertia, normaliserImagesContenu };
+module.exports = { recupererFlux, demarrerScheduler, mettreAJourContenuArticles, scrapeContenuInertia, normaliserImagesContenu, urlAbsolue };
