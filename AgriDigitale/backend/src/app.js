@@ -91,6 +91,7 @@ app.use('/api/analytics', require('./routes/analytics.routes'));
 app.use('/api/prix-marches', require('./routes/prixMarche.routes'));
 // Permet d'accéder aux images via http://localhost:5000/uploads/nom-de-la-photo.jpg
 app.use('/api/bannieres', require('./routes/banniere.routes'));
+app.use('/api/revues', require('./routes/revue.routes'));
 app.use('/api/articles/:articleId/commentaires', require('./routes/commentaire.routes'));
 app.use('/uploads', express.static('public/uploads'));
 

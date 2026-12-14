@@ -10,6 +10,7 @@ import 'admin_stats_tab.dart';
 import 'admin_utilisateurs_tab.dart';
 import 'admin_demandes_tab.dart';
 import 'admin_bannieres_tab.dart';
+import 'admin_revues_tab.dart';
 import 'admin_prix_screen.dart';
 
 class AdminScreen extends StatefulWidget {
@@ -26,7 +27,7 @@ class _AdminScreenState extends State<AdminScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 6, vsync: this);
   }
 
   @override
@@ -71,11 +72,14 @@ class _AdminScreenState extends State<AdminScreen>
           indicatorColor: Colors.white,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white70,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           tabs: const [
             Tab(icon: Icon(Icons.bar_chart), text: 'Stats'),
             Tab(icon: Icon(Icons.people), text: 'Utilisateurs'),
             Tab(icon: Icon(Icons.inbox), text: 'Demandes'),
             Tab(icon: Icon(Icons.image), text: 'Bannières'),
+            Tab(icon: Icon(Icons.menu_book), text: 'Revues'),
             Tab(icon: Icon(Icons.price_change_outlined), text: 'Prix'),
           ],
         ),
@@ -87,6 +91,7 @@ class _AdminScreenState extends State<AdminScreen>
           AdminUtilisateursTab(service: _service, currentUserId: context.read<AuthProvider>().idUtilisateur ?? ''),
           AdminDemandesTab(service: _service),
           AdminBannieresTab(service: _service),
+          const AdminRevuesTab(),
           const AdminPrixScreen(isTab: true),
         ],
       ),

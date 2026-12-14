@@ -24,9 +24,9 @@ import '../../core/api_client.dart';
 import '../../services/prix_produits_service.dart';
 import '../../services/telemetry_service.dart';
 import '../../widgets/bande_alerte_prix_overlay.dart';
-import '../main_navigation_screen.dart';
 import 'article_detail_screen.dart';
 import 'search_screen.dart';
+import '../favoris/favoris_screen.dart';
 import 'notifications_list_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -378,12 +378,9 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
 
-  // Navigue vers l'onglet favoris (index 3) via le parent MainNavigationScreen
+  // Ouvre l'écran des favoris (l'onglet du bas est devenu « Revues »)
   void _allerFavoris() {
-    final nav = context.findAncestorStateOfType<MainNavigationScreenState>();
-    if (nav != null) {
-      nav.changerOnglet(3);
-    }
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const FavorisScreen()));
   }
 
   @override
@@ -412,7 +409,7 @@ class _HomeScreenState extends State<HomeScreen>
             tooltip: 'Mes préférences alertes',
             onPressed: () => PreferencesAgricolesDialog.afficher(context),
           ),
-          // Icône favoris → navigue vers l'onglet favoris
+          // Icône favoris → ouvre l'écran des favoris
           IconButton(
             icon: Icon(Icons.bookmark_border, color: isDark ? AppColors.vertClair : AppColors.vertPrimaire),
             tooltip: 'Mes favoris',

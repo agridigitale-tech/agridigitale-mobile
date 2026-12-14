@@ -1,4 +1,4 @@
-// Navigation principale de l'app : 6 onglets (Home, Météo, AGDTV, Favoris, Demande, Paramètres).
+// Navigation principale de l'app : 6 onglets (Home, Météo, AGDTV, Revues, Jeux, Paramètres).
 // Utilise IndexedStack pour garder l'état de chaque écran en mémoire.
 // Affiche un bouton "Panneau administrateur" en haut de la barre si l'utilisateur est admin.
 import 'package:flutter/material.dart';
@@ -6,7 +6,8 @@ import 'package:provider/provider.dart';
 import 'home/home_screen.dart';
 import 'weather/weather_screen.dart';
 import 'agdtv/agdtv_screen.dart';
-import 'favoris/favoris_screen.dart';
+import 'revues/revues_screen.dart';
+import '../services/revue_service.dart';
 import 'quiz/quiz_welcome_screen.dart';
 import 'settings/settings_screen.dart';
 import 'admin/admin_screen.dart';
@@ -33,7 +34,7 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
     'home',
     'meteo',
     'tv',
-    'favoris',
+    'revues',
     'jeux',
     'parametres',
   ];
@@ -43,6 +44,7 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
     super.initState();
     TelemetryService().initialiser();
     TelemetryService().naviguerVersEcran('home', estOuvertureInitiale: true);
+    RevueService().verifierNouveautes();
   }
 
   // Permet à HomeScreen ou d'autres widgets de changer d'onglet
@@ -66,13 +68,14 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
     if (index == 0) {
       BannerCarousel.actualiser();
     }
+    if (index == 3) RevueService().marquerVues();
   }
 
   final _icones = [
     Icons.home,
     Icons.cloud,
     Icons.tv,
-    Icons.bookmark_border,
+    Icons.menu_book_outlined,
     Icons.sports_esports_outlined,
     Icons.settings,
   ];
@@ -81,7 +84,7 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
     const HomeScreen(),
     const WeatherScreen(),
     const AgdtvScreen(),
-    const FavorisScreen(),
+    const RevuesScreen(),
     QuizWelcomeScreen(key: _quizWelcomeKey),
     const SettingsScreen(),
   ];
@@ -94,7 +97,7 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
       l.t('home'),
       l.t('weather'),
       l.t('agdtv'),
-      l.t('favorites'),
+      l.t('revues'),
       l.t('games'),
       l.t('settings'),
     ];
@@ -165,9 +168,19 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(_icones[i],
-                                color: actif ? vertActif : inactifColor,
-                                size: 22),
+                            // Pastille « nouvelle revue » sur l'onglet Revues
+                            ValueListenableBuilder<bool>(
+                              valueListenable: RevueService.nouveaute,
+                              builder: (_, nouvelle, icone) => Badge(
+                                isLabelVisible: i == 3 && nouvelle,
+                                label: const Text('1'),
+                                backgroundColor: Colors.red,
+                                child: icone,
+                              ),
+                              child: Icon(_icones[i],
+                                  color: actif ? vertActif : inactifColor,
+                                  size: 22),
+                            ),
                             const SizedBox(height: 2),
                             if (actif)
                               Text(labels[i],

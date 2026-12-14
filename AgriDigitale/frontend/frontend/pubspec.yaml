@@ -69,6 +69,9 @@ dependencies:
   path_parsing: ^1.1.0
   audioplayers: ^6.8.1
   lottie: ^3.7.0
+  flutter_inappwebview: ^6.1.5
+  pdfx: ^2.11.1
+  file_picker: ^11.0.3
 
 dependency_overrides:
   image_picker_android: 0.8.13+23
