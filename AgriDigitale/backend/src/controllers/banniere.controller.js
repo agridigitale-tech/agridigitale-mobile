@@ -101,6 +101,9 @@ exports.modifierBanniere = async (req, res, next) => {
     if (ordre !== undefined) update.ordre = Number(ordre);
     if (lien !== undefined) update.lien = lien;
     if (actif !== undefined) update.actif = actif === 'true' || actif === true;
+    // Prolonger une bannière désactivée par le cron d'expiration la réactive
+    // (l'admin n'a pas d'autre moyen de la remettre en ligne)
+    else if (fin && fin > new Date()) update.actif = true;
     if (boostee !== undefined) {
       const isBoostee = boostee === 'true' || boostee === true;
       update.boostee = isBoostee;
