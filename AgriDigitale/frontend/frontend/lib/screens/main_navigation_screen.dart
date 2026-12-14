@@ -169,10 +169,10 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             // Pastille « nouvelle revue » sur l'onglet Revues
-                            ValueListenableBuilder<bool>(
+                            ValueListenableBuilder<Revue?>(
                               valueListenable: RevueService.nouveaute,
                               builder: (_, nouvelle, icone) => Badge(
-                                isLabelVisible: i == 3 && nouvelle,
+                                isLabelVisible: i == 3 && nouvelle != null,
                                 label: const Text('1'),
                                 backgroundColor: Colors.red,
                                 child: icone,

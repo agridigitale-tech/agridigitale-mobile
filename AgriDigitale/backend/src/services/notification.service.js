@@ -120,7 +120,7 @@ const notifierNouvelArticle = async (article) => {
   }
 };
 
-const envoyerNotificationManuelle = async (titre, message, playerIds = []) => {
+const envoyerNotificationManuelle = async (titre, message, playerIds = [], data = null) => {
   // Même filtrage que pour les notifications d'articles : un token au mauvais
   // format ferait échouer l'envoi complet.
   const tokens = (playerIds || []).filter(estUuidValide);
@@ -135,6 +135,8 @@ const envoyerNotificationManuelle = async (titre, message, playerIds = []) => {
     headings: { en: titre, fr: titre },
     contents: { en: message, fr: message },
   };
+  // Données lues par l'app au clic (ex. { type: 'nouvelle_revue' })
+  if (data) body.data = data;
 
   if (tokens.length > 0) {
     body.include_subscription_ids = tokens;
@@ -152,4 +154,17 @@ const envoyerNotificationManuelle = async (titre, message, playerIds = []) => {
   return result;
 };
 
-module.exports = { notifierNouvelArticle, envoyerNotificationManuelle };
+// Enregistre la notification pour tous les utilisateurs puis l'envoie à ceux qui ont un token
+const diffuserATous = async (titre, message, data = null) => {
+  const Utilisateur = require('../models/Utilisateur');
+  const Notification = require('../models/Notification');
+  const tous = await Utilisateur.find({}).select('tokenFCM _id');
+  if (tous.length > 0) {
+    await Notification.insertMany(tous.map((u) => ({ titre, message, destinataire: u._id, lu: false })));
+  }
+  const tokens = tous.map((u) => u.tokenFCM).filter(Boolean);
+  if (tokens.length > 0) await envoyerNotificationManuelle(titre, message, tokens, data);
+  return { sauvegardes: tous.length, envoyes: tokens.length };
+};
+
+module.exports = { notifierNouvelArticle, envoyerNotificationManuelle, diffuserATous };

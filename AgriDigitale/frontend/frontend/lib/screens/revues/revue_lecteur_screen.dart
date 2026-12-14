@@ -1,9 +1,11 @@
 // Lecteur d'une revue, à l'intérieur de l'app.
 // Lien (FlipHTML5…) : vraie page web dans une WebView, animations de page comprises.
 // PDF : téléchargé une fois, gardé sur le téléphone, lu avec zoom.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_localizations.dart';
@@ -17,11 +19,93 @@ class RevueLecteurScreen extends StatefulWidget {
   State<RevueLecteurScreen> createState() => _RevueLecteurScreenState();
 }
 
+/// Découpe un long texte en morceaux de phrases entières : Android refuse
+/// les textes de plus de ~4000 caractères en un seul appel de synthèse vocale.
+@visibleForTesting
+List<String> decouperPourAudio(String texte, {int taille = 3000}) {
+  final morceaux = <String>[];
+  final tampon = StringBuffer();
+  for (final phrase in texte.split(RegExp(r'(?<=[.!?…])\s+|\n+'))) {
+    final p = phrase.trim();
+    if (p.isEmpty) continue;
+    if (tampon.length + p.length + 1 > taille && tampon.isNotEmpty) {
+      morceaux.add(tampon.toString());
+      tampon.clear();
+    }
+    // Phrase plus longue que la limite : coupée brutalement
+    for (var i = 0; i < p.length; i += taille) {
+      final bout = p.substring(i, i + taille > p.length ? p.length : i + taille);
+      if (bout.length == taille) {
+        morceaux.add(bout);
+      } else {
+        if (tampon.isNotEmpty) tampon.write(' ');
+        tampon.write(bout);
+      }
+    }
+  }
+  if (tampon.isNotEmpty) morceaux.add(tampon.toString());
+  return morceaux;
+}
+
 class _RevueLecteurScreenState extends State<RevueLecteurScreen> {
   bool _pleinEcran = false;
+  final _tts = FlutterTts();
+  bool _ecoute = false;
+  bool _preparationAudio = false;
+
+  Future<void> _basculerAudio() async {
+    if (_ecoute) {
+      setState(() => _ecoute = false);
+      await _tts.stop();
+      return;
+    }
+    final l = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _preparationAudio = true);
+    String texte;
+    try {
+      texte = await RevueService().texte(widget.revue.id);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(messageErreurRevue(e))));
+      if (mounted) setState(() => _preparationAudio = false);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _preparationAudio = false);
+    if (texte.trim().isEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text(l.t('revue_pas_audio'))));
+      return;
+    }
+
+    try {
+      await _tts.awaitSpeakCompletion(true);
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await _tts.setIosAudioCategory(
+          IosTextToSpeechAudioCategory.playback,
+          [IosTextToSpeechAudioCategoryOptions.defaultToSpeaker],
+          IosTextToSpeechAudioMode.defaultMode,
+        );
+      }
+      await _tts.setLanguage((await _tts.isLanguageAvailable('fr-FR')) == true ? 'fr-FR' : 'fr');
+      await _tts.setSpeechRate(0.5);
+      await _tts.setVolume(1.0);
+      await _tts.setPitch(1.0);
+    } catch (e) {
+      debugPrint('[Revue] Initialisation TTS ignorée : $e');
+    }
+
+    setState(() => _ecoute = true);
+    for (final morceau in decouperPourAudio('${widget.revue.titre}.\n$texte')) {
+      if (!_ecoute || !mounted) break;
+      await _tts.speak(morceau);
+    }
+    if (mounted) setState(() => _ecoute = false);
+  }
 
   @override
   void dispose() {
+    _ecoute = false;
+    _tts.stop();
     // Toujours rendre les barres système en quittant le lecteur
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -47,6 +131,18 @@ class _RevueLecteurScreenState extends State<RevueLecteurScreen> {
           : AppBar(
               title: Text(widget.revue.titre, maxLines: 1, overflow: TextOverflow.ellipsis),
               actions: [
+                if (widget.revue.aAudio)
+                  _preparationAudio
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                        )
+                      : IconButton(
+                          icon: Icon(_ecoute ? Icons.stop_circle_outlined : Icons.headphones_rounded),
+                          tooltip: AppLocalizations.of(context)
+                              .t(_ecoute ? 'revue_arreter_audio' : 'revue_ecouter'),
+                          onPressed: _basculerAudio,
+                        ),
                 IconButton(
                   icon: const Icon(Icons.fullscreen),
                   tooltip: AppLocalizations.of(context).t('revue_plein_ecran'),

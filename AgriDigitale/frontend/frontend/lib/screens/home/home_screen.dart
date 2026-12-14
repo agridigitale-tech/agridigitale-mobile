@@ -18,6 +18,7 @@ import '../../widgets/conseil_du_jour_section.dart';
 import '../../widgets/prix_produits_section.dart';
 import '../../widgets/preferences_agricoles_dialog.dart';
 import '../../widgets/home_skeleton_loading.dart';
+import '../../widgets/revue_nouvelle_card.dart';
 import '../../core/design/app_colors.dart';
 import '../../core/app_localizations.dart';
 import '../../core/api_client.dart';
@@ -26,6 +27,7 @@ import '../../services/telemetry_service.dart';
 import '../../widgets/bande_alerte_prix_overlay.dart';
 import 'article_detail_screen.dart';
 import 'search_screen.dart';
+import '../main_navigation_screen.dart';
 import '../favoris/favoris_screen.dart';
 import 'notifications_list_screen.dart';
 
@@ -526,6 +528,14 @@ class _HomeScreenState extends State<HomeScreen>
               else ...[
                 // 1. Article à la une (apparaît dès qu'il est prêt en premier !)
                 if (_categorieActive == null) ...[
+                  // Nouvelle revue pas encore vue → ouvre l'onglet Revues (index 3)
+                  SliverToBoxAdapter(
+                    child: RevueNouvelleCard(
+                      onOuvrir: () => context
+                          .findAncestorStateOfType<MainNavigationScreenState>()
+                          ?.changerOnglet(3),
+                    ),
+                  ),
                   if (_articleUne != null)
                     SliverToBoxAdapter(
                       child: Column(

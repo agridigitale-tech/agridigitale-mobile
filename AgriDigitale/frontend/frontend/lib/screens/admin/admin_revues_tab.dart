@@ -180,6 +180,8 @@ class _FormulaireRevueState extends State<_FormulaireRevue> {
   late final _lien = TextEditingController(text: widget.revue?.lien);
   late final _couverture = TextEditingController(text: widget.revue?.couverture);
   late final _ordre = TextEditingController(text: '${widget.revue?.ordre ?? 0}');
+  late final _texteAudio = TextEditingController(text: widget.revue?.texteAudio);
+  bool _notifier = true;
   late bool _estPdf = widget.revue?.estPdf ?? false;
   PlatformFile? _pdf;
   bool _envoi = false;
@@ -189,7 +191,7 @@ class _FormulaireRevueState extends State<_FormulaireRevue> {
 
   @override
   void dispose() {
-    for (final c in [_titre, _description, _lien, _couverture, _ordre]) {
+    for (final c in [_titre, _description, _lien, _couverture, _ordre, _texteAudio]) {
       c.dispose();
     }
     super.dispose();
@@ -229,6 +231,7 @@ class _FormulaireRevueState extends State<_FormulaireRevue> {
           'description': _description.text.trim(),
           'ordre': ordre,
           'couverture': _couverture.text.trim(),
+          'texteAudio': _texteAudio.text.trim(),
           if (!_estPdf) 'lien': _lien.text.trim(),
         });
       } else {
@@ -239,6 +242,8 @@ class _FormulaireRevueState extends State<_FormulaireRevue> {
           lien: _estPdf ? null : _lien.text.trim(),
           cheminPdf: _estPdf ? _pdf!.path : null,
           couverture: _couverture.text.trim(),
+          texteAudio: _texteAudio.text.trim(),
+          notifier: _notifier,
           progression: (p) {
             if (mounted) setState(() => _progression = p);
           },
@@ -335,6 +340,29 @@ class _FormulaireRevueState extends State<_FormulaireRevue> {
                 helperText: 'Plus petit = affiché en premier',
               ),
             ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _texteAudio,
+              minLines: 3,
+              maxLines: 8,
+              decoration: InputDecoration(
+                labelText: 'Texte pour l\'écoute audio (facultatif)',
+                helperText: _estPdf && !_modification
+                    ? 'Vide : le texte du PDF est extrait automatiquement'
+                    : 'Collez ici le texte de la revue pour activer le bouton 🎧',
+                helperMaxLines: 2,
+                alignLabelWithHint: true,
+              ),
+            ),
+            if (!_modification)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _notifier,
+                activeThumbColor: AppColors.vertPrimaire,
+                onChanged: (v) => setState(() => _notifier = v),
+                title: const Text('Notifier tous les utilisateurs'),
+                subtitle: const Text('Envoie « 📖 Nouvelle revue disponible »'),
+              ),
             const SizedBox(height: 24),
             if (_progression != null) ...[
               LinearProgressIndicator(value: _progression, color: AppColors.vertPrimaire),

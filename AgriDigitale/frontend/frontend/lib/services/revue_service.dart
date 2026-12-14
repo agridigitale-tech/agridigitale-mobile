@@ -20,6 +20,8 @@ class Revue {
   final bool actif;
   final DateTime? dateMiseAJour;
   final DateTime? dateCreation;
+  final bool aAudio;
+  final String texteAudio; // rempli seulement dans la liste admin
 
   Revue.fromJson(Map<String, dynamic> j)
       : id = j['_id'] as String,
@@ -32,7 +34,9 @@ class Revue {
         ordre = (j['ordre'] as num?)?.toInt() ?? 0,
         actif = j['actif'] != false,
         dateMiseAJour = DateTime.tryParse('${j['updatedAt']}'),
-        dateCreation = DateTime.tryParse('${j['createdAt']}');
+        dateCreation = DateTime.tryParse('${j['createdAt']}'),
+        aAudio = j['aAudio'] == true,
+        texteAudio = (j['texteAudio'] ?? '') as String;
 
   bool get estPdf => type == 'pdf';
   String get urlPdf => '${ApiClient.baseUrl}/revues/$id/pdf';
@@ -54,25 +58,25 @@ class RevueService {
 
   static const _cleDerniereVue = 'revues_vues_jusqua';
 
-  /// Vrai s'il existe une revue publiée après la dernière visite de l'onglet Revues.
-  static final nouveaute = ValueNotifier<bool>(false);
+  /// Revue la plus récente publiée après la dernière visite de l'onglet Revues (sinon null).
+  static final nouveaute = ValueNotifier<Revue?>(null);
 
   Future<void> verifierNouveautes() async {
     try {
       final revues = await lister();
-      final dates = revues.map((r) => r.dateCreation).whereType<DateTime>();
-      if (dates.isEmpty) return;
-      final plusRecente = dates.reduce((a, b) => a.isAfter(b) ? a : b);
+      final datees = revues.where((r) => r.dateCreation != null).toList();
+      if (datees.isEmpty) return;
+      final plusRecente = datees.reduce((a, b) => a.dateCreation!.isAfter(b.dateCreation!) ? a : b);
       final prefs = await SharedPreferences.getInstance();
       final vue = prefs.getInt(_cleDerniereVue) ?? 0;
-      nouveaute.value = plusRecente.millisecondsSinceEpoch > vue;
+      nouveaute.value = plusRecente.dateCreation!.millisecondsSinceEpoch > vue ? plusRecente : null;
     } catch (_) {
       // Pas d'indicateur si le serveur est injoignable
     }
   }
 
   Future<void> marquerVues() async {
-    nouveaute.value = false;
+    nouveaute.value = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_cleDerniereVue, DateTime.now().millisecondsSinceEpoch);
   }
@@ -80,6 +84,12 @@ class RevueService {
   Future<List<Revue>> lister() async {
     final rep = await _dio.get('/revues');
     return (rep.data as List).map((e) => Revue.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  /// Texte lu à voix haute (vide si la revue n'en a pas)
+  Future<String> texte(String id) async {
+    final rep = await _dio.get('/revues/$id/texte');
+    return '${(rep.data as Map)['texte'] ?? ''}';
   }
 
   /// Chemin local du PDF ; le télécharge seulement s'il n'est pas déjà sur le téléphone.
@@ -120,12 +130,16 @@ class RevueService {
     String? lien,
     String? cheminPdf,
     String? couverture,
+    String texteAudio = '',
+    bool notifier = false,
     void Function(double)? progression,
   }) async {
     final champs = <String, dynamic>{
       'titre': titre,
       'description': description,
       'ordre': ordre.toString(),
+      'texteAudio': texteAudio,
+      'notifier': notifier.toString(),
       if (couverture != null && couverture.isNotEmpty) 'couverture': couverture,
     };
     if (cheminPdf != null) {

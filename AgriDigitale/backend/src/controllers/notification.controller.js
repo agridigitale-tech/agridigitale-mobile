@@ -1,4 +1,4 @@
-const { envoyerNotificationManuelle } = require('../services/notification.service');
+const { diffuserATous } = require('../services/notification.service');
 const Utilisateur = require('../models/Utilisateur');
 const Notification = require('../models/Notification');
 
@@ -28,32 +28,15 @@ exports.envoyerManuelle = async (req, res, next) => {
       return res.status(400).json({ message: 'Le titre et le message sont obligatoires' });
     }
 
-    // Récupérer TOUS les utilisateurs pour sauvegarder la notification en base
-    const tousUtilisateurs = await Utilisateur.find({}).select('tokenFCM _id');
-
-    // Sauvegarder la notification en base pour TOUS les utilisateurs
-    const notifDocs = tousUtilisateurs.map(u => ({
-      titre,
-      message,
-      destinataire: u._id,
-      lu: false,
-    }));
-    if (notifDocs.length > 0) {
-      await Notification.insertMany(notifDocs);
+    const { sauvegardes, envoyes } = await diffuserATous(titre, message);
+    if (envoyes === 0) {
+      return res.json({ success: true, message: `Notification sauvegardée pour ${sauvegardes} utilisateur(s), aucun token FCM`, envoyes: 0 });
     }
-
-    // Envoyer FCM uniquement aux utilisateurs avec un token
-    const tokens = tousUtilisateurs.map(u => u.tokenFCM).filter(Boolean);
-    if (tokens.length === 0) {
-      return res.json({ success: true, message: `Notification sauvegardée pour ${tousUtilisateurs.length} utilisateur(s), aucun token FCM`, envoyes: 0 });
-    }
-
-    await envoyerNotificationManuelle(titre, message, tokens);
 
     res.json({
       success: true,
-      message: `Notification envoyée à ${tokens.length} utilisateur(s)`,
-      envoyes: tokens.length,
+      message: `Notification envoyée à ${envoyes} utilisateur(s)`,
+      envoyes,
     });
   } catch (err) {
     next(err);

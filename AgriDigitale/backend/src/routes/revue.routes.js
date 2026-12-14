@@ -28,6 +28,7 @@ const recevoirPdf = (req, res, next) =>
 router.get('/', c.listerRevues);
 router.get('/admin', proteger, estAdmin, c.listerToutesRevues);
 router.get('/:id/pdf', c.telechargerPdf);
+router.get('/:id/texte', c.texteRevue);
 router.post('/', proteger, estAdmin, recevoirPdf, c.creerRevue);
 router.put('/:id', proteger, estAdmin, c.modifierRevue);
 router.delete('/:id', proteger, estAdmin, c.supprimerRevue);

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { Readable } = require('stream');
 const Revue = require('../models/Revue');
+const { diffuserATous } = require('../services/notification.service');
 
 const bucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'revues' });
 
@@ -22,17 +23,42 @@ const couvertureFlipHtml5 = (lien) => {
 
 const booleen = (v) => v === true || v === 'true';
 
+// Texte brut d'un PDF pour l'écoute audio ('' si le PDF n'a pas de texte, ex. scans)
+const extraireTextePdf = async (buffer) => {
+  const { PDFParse } = require('pdf-parse');
+  const parser = new PDFParse({ data: buffer });
+  try {
+    const { text } = await parser.getText();
+    return (text || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  } catch (e) {
+    console.warn('[Revue] Extraction du texte PDF impossible :', e.message);
+    return '';
+  } finally {
+    await parser.destroy().catch(() => {});
+  }
+};
+
 exports.listerRevues = async (req, res, next) => {
   try {
     const revues = await Revue.find({ actif: true }).sort({ ordre: 1, createdAt: -1 }).lean();
-    res.json(revues);
+    // Le texte audio peut être long : seule sa présence est envoyée dans la liste
+    res.json(revues.map(({ texteAudio, ...r }) => ({ ...r, aAudio: Boolean(texteAudio) })));
   } catch (err) { next(err); }
 };
 
 exports.listerToutesRevues = async (req, res, next) => {
   try {
     const revues = await Revue.find().sort({ ordre: 1, createdAt: -1 }).lean();
-    res.json(revues);
+    res.json(revues.map((r) => ({ ...r, aAudio: Boolean(r.texteAudio) })));
+  } catch (err) { next(err); }
+};
+
+exports.texteRevue = async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Revue introuvable' });
+    const revue = await Revue.findOne({ _id: req.params.id, actif: true }).select('texteAudio').lean();
+    if (!revue) return res.status(404).json({ message: 'Revue introuvable' });
+    res.json({ texte: revue.texteAudio || '' });
   } catch (err) { next(err); }
 };
 
@@ -50,6 +76,7 @@ exports.creerRevue = async (req, res, next) => {
       description: req.body.description || '',
       ordre: Number(req.body.ordre) || 0,
       actif: req.body.actif === undefined ? true : booleen(req.body.actif),
+      texteAudio: (req.body.texteAudio || '').trim(),
     };
 
     if (req.file) {
@@ -59,6 +86,7 @@ exports.creerRevue = async (req, res, next) => {
       await new Promise((resolve, reject) => {
         Readable.from(req.file.buffer).pipe(fichier).on('finish', resolve).on('error', reject);
       });
+      if (!donnees.texteAudio) donnees.texteAudio = await extraireTextePdf(req.file.buffer);
       Object.assign(donnees, {
         type: 'pdf',
         fichierPdf: fichier.id,
@@ -79,6 +107,12 @@ exports.creerRevue = async (req, res, next) => {
 
     const revue = await Revue.create(donnees);
     res.status(201).json(revue);
+
+    // Notification après la réponse : un échec d'envoi ne bloque pas la publication
+    if (revue.actif && booleen(req.body.notifier)) {
+      diffuserATous('📖 Nouvelle revue disponible', revue.titre, { type: 'nouvelle_revue', revueId: String(revue._id) })
+        .catch((e) => console.warn('[Revue] Notification non envoyée :', e.message));
+    }
   } catch (err) { next(err); }
 };
 
@@ -87,12 +121,13 @@ exports.modifierRevue = async (req, res, next) => {
     const revue = await Revue.findById(req.params.id);
     if (!revue) return res.status(404).json({ message: 'Revue introuvable' });
 
-    const { titre, description, ordre, actif, lien, couverture } = req.body;
+    const { titre, description, ordre, actif, lien, couverture, texteAudio } = req.body;
     if (titre !== undefined) {
       if (!String(titre).trim()) return res.status(400).json({ message: 'Titre requis' });
       revue.titre = String(titre).trim();
     }
     if (description !== undefined) revue.description = description;
+    if (texteAudio !== undefined) revue.texteAudio = String(texteAudio).trim();
     if (ordre !== undefined) revue.ordre = Number(ordre) || 0;
     if (actif !== undefined) revue.actif = booleen(actif);
     if (lien !== undefined && revue.type === 'lien') {
@@ -137,4 +172,4 @@ exports.telechargerPdf = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-exports._interne = { urlValide, couvertureFlipHtml5 };
+exports._interne = { urlValide, couvertureFlipHtml5, extraireTextePdf };

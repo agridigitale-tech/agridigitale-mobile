@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants.dart';
 import '../providers/notification_provider.dart';
+import '../screens/revues/revues_screen.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -134,6 +135,8 @@ class NotificationService {
     final articleId = data['articleId'] ?? '';
     if (type == 'nouvel_article' && articleId.isNotEmpty) {
       navigatorKey.currentState?.pushNamed('/article', arguments: articleId);
+    } else if (type == 'nouvelle_revue') {
+      navigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => const RevuesScreen()));
     }
   }
 }

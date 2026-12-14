@@ -11,6 +11,8 @@ const revueSchema = new mongoose.Schema({
   fichierPdf: { type: mongoose.Schema.Types.ObjectId, default: null },
   taillePdf: { type: Number, default: null },
   couverture: { type: String, default: null },
+  // Texte lu à voix haute dans l'app (extrait du PDF ou collé par l'admin)
+  texteAudio: { type: String, default: '' },
   ordre: { type: Number, default: 0 },
   actif: { type: Boolean, default: true },
 }, { timestamps: true });
