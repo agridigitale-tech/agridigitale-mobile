@@ -51,6 +51,10 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>AgriDigitale utilise l'appareil photo pour prendre une photo à joindre (bulletin météo, prix des produits).</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>AgriDigitale utilise votre position approximative pour afficher la météo de votre préfecture.</string>
+	<key>NSLocationDefaultAccuracyReduced</key>
+	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>AgriDigitale accède à vos photos uniquement pour joindre l'image que vous choisissez.</string>
 </dict>

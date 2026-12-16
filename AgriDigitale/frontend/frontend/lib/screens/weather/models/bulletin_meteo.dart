@@ -221,72 +221,11 @@ class BulletinMeteo {
     );
   }
 
-  /// Données de référence pour les 5 régions du Togo
-  static List<RegionMeteo> get regionsParDefaut => const [
-    RegionMeteo(
-      code: 'savanes',
-      nom: 'Savanes',
-      chefLieu: 'Dapaong (Mango)',
-      condition: 'Ciel dégagé, ensoleillé et très chaud',
-      icone: 'soleil',
-      tempMin: 24.0,
-      tempMax: 37.0,
-      pluie: false,
-      conseil: 'Poursuite des récoltes et stockage par temps sec. Bonne ventilation nécessaire pour les greniers.',
-    ),
-    RegionMeteo(
-      code: 'kara',
-      nom: 'Kara',
-      chefLieu: 'Kara (Bassar, Pagouda)',
-      condition: 'Éclaircies larges avec passages nuageux',
-      icone: 'eclaircie',
-      tempMin: 23.0,
-      tempMax: 36.0,
-      pluie: false,
-      conseil: 'Conditions propices aux labours légers et séchage des céréales et tubercules.',
-    ),
-    RegionMeteo(
-      code: 'centrale',
-      nom: 'Centrale',
-      chefLieu: 'Sokodé (Tchamba, Sotouboua)',
-      condition: 'Partiellement nuageux avec éclaircies',
-      icone: 'nuage',
-      tempMin: 22.0,
-      tempMax: 35.0,
-      pluie: false,
-      conseil: 'Idéal pour le travail du sol. Surveillance de l\'humidité des semis.',
-    ),
-    RegionMeteo(
-      code: 'plateaux',
-      nom: 'Plateaux',
-      chefLieu: 'Atakpamé (Kpalimé, Badou)',
-      condition: 'Orages et pluies localisées l\'après-midi',
-      icone: 'orage',
-      tempMin: 21.0,
-      tempMax: 32.0,
-      pluie: true,
-      conseil: 'Vigilance pour le café-cacao et séchage extérieur. Suspendre les traitements phytosanitaires l\'après-midi.',
-    ),
-    RegionMeteo(
-      code: 'maritime',
-      nom: 'Maritime',
-      chefLieu: 'Lomé (Tsévié, Aného)',
-      condition: 'Ciel nuageux le matin, averses orageuses locales l\'après-midi',
-      icone: 'pluie',
-      tempMin: 25.0,
-      tempMax: 31.0,
-      pluie: true,
-      conseil: 'Attention aux averses orageuses en fin de journée pour les cultures maraîchères côtières.',
-    ),
-  ];
-
   factory BulletinMeteo.fromApiResponse(Map<String, dynamic> json, String urlImage) {
     final rawRegions = json['regions'];
     List<RegionMeteo> listRegions = [];
     if (rawRegions is List && rawRegions.isNotEmpty) {
       listRegions = rawRegions.map((r) => RegionMeteo.fromMap(r as Map<String, dynamic>)).toList();
-    } else {
-      listRegions = regionsParDefaut;
     }
 
     final rawDateOfficielle = json['dateBulletin'] ?? json['dateMiseAJour'];
@@ -327,11 +266,7 @@ class BulletinMeteo {
       try {
         final decoded = jsonDecode(jsonStr) as List;
         listRegions = decoded.map((e) => RegionMeteo.fromMap(e as Map<String, dynamic>)).toList();
-      } catch (_) {
-        listRegions = regionsParDefaut;
-      }
-    } else {
-      listRegions = regionsParDefaut;
+      } catch (_) {}
     }
 
     List<PrevisionJour> listPrevisions = [];

@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:agridigitale/screens/weather/models/bulletin_meteo.dart';
-import 'package:agridigitale/services/meteo_service.dart';
 
 void main() {
   group('PrevisionJour & Gestion Week-end (Samedi et Dimanche)', () {
@@ -73,18 +72,6 @@ void main() {
       expect(restored.estWeekEnd, isTrue);
     });
 
-    test('MeteoService.genererPrevisionsFallback couvre 7 jours dont samedi et dimanche', () {
-      final previsions = MeteoService.genererPrevisionsFallback();
-
-      expect(previsions.length, 7);
-
-      final aSamedi = previsions.any((p) => p.date.weekday == DateTime.saturday);
-      final aDimanche = previsions.any((p) => p.date.weekday == DateTime.sunday);
-
-      expect(aSamedi, isTrue, reason: 'Les prévisions sur 7 jours doivent obligatoirement contenir un samedi');
-      expect(aDimanche, isTrue, reason: 'Les prévisions sur 7 jours doivent obligatoirement contenir un dimanche');
-    });
-
     test('BulletinMeteo conserve dateBulletinOfficiel et previsionsSemaine lors de sauvegarde SQLite', () {
       final maintenant = DateTime.now();
       final dateOfficielle = DateTime(2026, 11, 20); // Vendredi
@@ -119,7 +106,7 @@ void main() {
         tempMax: 34,
         conseilAgricole: 'Conseil',
         imageUrl: 'https://exemple.com/photo.jpg',
-        regions: BulletinMeteo.regionsParDefaut,
+        regions: const [],
         previsionsSemaine: [prevSamedi, prevDimanche],
       );
 

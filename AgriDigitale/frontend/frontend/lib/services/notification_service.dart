@@ -38,6 +38,8 @@ class NotificationService {
 
       OneSignal.Debug.setLogLevel(OSLogLevel.none);
       OneSignal.initialize(_appId);
+      // La position sert à la météo, sur le téléphone : elle ne doit pas partir chez OneSignal.
+      OneSignal.Location.setShared(false);
       await OneSignal.Notifications.requestPermission(true);
 
       // Clic sur notification (app ouverte ou arrière-plan)
