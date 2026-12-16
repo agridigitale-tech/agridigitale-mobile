@@ -19,7 +19,7 @@ class NotificationService {
   static const String _appId = '0e79e499-2f86-4bf0-964a-3b162fd3dbec';
 
   /// Identifiant du canal Android attendu par le backend
-  /// (notification.service.js → android_channel_id).
+  /// (notification.service.js → existing_android_channel_id).
   static const String _canalAndroidId = 'agridigitale_channel';
 
   static final navigatorKey = GlobalKey<NavigatorState>();

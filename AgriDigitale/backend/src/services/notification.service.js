@@ -86,6 +86,9 @@ const _envoyerOneSignal = (body) => new Promise((resolve, reject) => {
   req.end();
 });
 
+// Canal créé par l'app (notification_service.dart). Sans lui, Android range les envois dans « Misc ».
+const CANAL_ANDROID = 'agridigitale_channel';
+
 const notifierNouvelArticle = async (article) => {
   try {
     // Diffuser à TOUS les abonnés OneSignal (segment All).
@@ -96,6 +99,7 @@ const notifierNouvelArticle = async (article) => {
       included_segments: ['All'],
       headings: { en: 'AgriDigitale — Nouvel article', fr: 'AgriDigitale — Nouvel article' },
       contents: { en: article.titre, fr: article.titre },
+      existing_android_channel_id: CANAL_ANDROID,
       data: { type: 'nouvel_article', articleId: article._id ? article._id.toString() : '', categorie: article.categorie || '' },
       priority: 10,
       android_visibility: 1,
@@ -134,6 +138,7 @@ const envoyerNotificationManuelle = async (titre, message, playerIds = [], data 
     app_id: ONESIGNAL_APP_ID,
     headings: { en: titre, fr: titre },
     contents: { en: message, fr: message },
+    existing_android_channel_id: CANAL_ANDROID,
   };
   // Données lues par l'app au clic (ex. { type: 'nouvelle_revue' })
   if (data) body.data = data;
@@ -147,8 +152,8 @@ const envoyerNotificationManuelle = async (titre, message, playerIds = [], data 
   const result = await _envoyerOneSignal(body);
 
   const rejetes = result.body?.errors?.invalid_player_ids;
-  if (Array.isArray(rejets) && rejetes.length > 0) {
-    await purgerTokensRejetes(rejets);
+  if (Array.isArray(rejetes) && rejetes.length > 0) {
+    await purgerTokensRejetes(rejetes);
   }
 
   return result;

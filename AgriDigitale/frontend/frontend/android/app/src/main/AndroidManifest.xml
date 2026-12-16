@@ -65,10 +65,7 @@
 
         <!-- OneSignal : icône et couleur des notifications -->
         <meta-data
-            android:name="com.onesignal.NotificationIcon"
-            android:resource="@mipmap/ic_launcher"/>
-        <meta-data
-            android:name="com.onesignal.NotificationAccentColor"
+            android:name="com.onesignal.NotificationAccentColor.DEFAULT"
             android:value="FF4CAF50"/>
     </application>
     <queries>
