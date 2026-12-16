@@ -19,6 +19,12 @@ class AppConstants {
   /// Origine racine du serveur (sans /api) masquée dynamiquement
   static String get serverOrigin => _deobfuscate(_rawOrigin);
 
+  /// Politique de confidentialité servie par le backend
+  static String get urlConfidentialite => '$serverOrigin/politique-de-confidentialite';
+
+  /// Fiche de l'application sur Google Play (partage et notation)
+  static const String urlPlayStore = 'https://play.google.com/store/apps/details?id=com.agridigitale.app';
+
   static const Duration timeoutDuration = Duration(seconds: 10);
  
   // Clés de stockage

@@ -16,7 +16,6 @@ import '../../widgets/conseil_du_jour_overlay.dart';
 import '../../widgets/defi_app_bar_badge.dart';
 import '../../widgets/conseil_du_jour_section.dart';
 import '../../widgets/prix_produits_section.dart';
-import '../../widgets/preferences_agricoles_dialog.dart';
 import '../../widgets/home_skeleton_loading.dart';
 import '../../widgets/revue_nouvelle_card.dart';
 import '../../core/design/app_colors.dart';
@@ -405,11 +404,12 @@ class _HomeScreenState extends State<HomeScreen>
               letterSpacing: 1.2,
             )),
         actions: [
-          // Icône Préférences agricoles & alertes ciblées
+          // Icône recherche → ouvre l'écran de recherche
           IconButton(
-            icon: Icon(Icons.tune, color: isDark ? AppColors.vertClair : AppColors.vertPrimaire),
-            tooltip: 'Mes préférences alertes',
-            onPressed: () => PreferencesAgricolesDialog.afficher(context),
+            icon: Icon(Icons.search, color: isDark ? AppColors.vertClair : AppColors.vertPrimaire),
+            tooltip: 'Rechercher',
+            onPressed: () =>
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen())),
           ),
           // Icône favoris → ouvre l'écran des favoris
           IconButton(
@@ -474,21 +474,6 @@ class _HomeScreenState extends State<HomeScreen>
           controller: _scrollController,
           slivers: [
             SliverToBoxAdapter(child: BannerCarousel()),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: l.t('search'),
-                    prefixIcon:
-                        const Icon(Icons.search, color: AppColors.grisIcone),
-                  ),
-                  readOnly: true,
-                  onTap: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => const SearchScreen())),
-                ),
-              ),
-            ),
             SliverToBoxAdapter(
               child: FutureBuilder<List<String>>(
                 future: _categoriesFuture,

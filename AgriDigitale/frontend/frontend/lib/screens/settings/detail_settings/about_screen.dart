@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../core/constants.dart';
 import '../../../core/design/app_colors.dart';
 
 class AboutScreen extends StatelessWidget {
@@ -295,7 +296,7 @@ class AboutScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12.0),
               child: TextButton.icon(
                 onPressed: () => launchUrl(
-                  Uri.parse('https://agridigitale.net/politique-de-confidentialite'),
+                  Uri.parse(AppConstants.urlConfidentialite),
                   mode: LaunchMode.externalApplication,
                 ),
                 icon: const Icon(Icons.privacy_tip_outlined, size: 16, color: AppColors.vertPrimaire),

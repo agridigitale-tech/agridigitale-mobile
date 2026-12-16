@@ -12,6 +12,7 @@ import '../../services/auth_service.dart';
 import '../../screens/auth/login_screen.dart';
 import '../../core/design/app_colors.dart';
 import '../../core/app_localizations.dart';
+import '../../core/constants.dart';
 import 'detail_settings/about_screen.dart';
 import 'detail_settings/contact_screen.dart';
 import 'detail_settings/notifications_screen.dart';
@@ -39,14 +40,22 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(width: 16),
           Expanded(
-            child: Text(titre,
-                style: TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w600,
-                    color: couleurTitre ?? (isDark ? AppColors.texteSombreFort : AppColors.texteFort))),
+            // Sous-titre sous le titre : à côté, il l'écrasait jusqu'à une lettre par ligne.
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titre,
+                    style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600,
+                        color: couleurTitre ?? (isDark ? AppColors.texteSombreFort : AppColors.texteFort))),
+                if (sousTitre != null)
+                  Text(sousTitre,
+                      style: TextStyle(
+                          fontSize: 13, color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte)),
+              ],
+            ),
           ),
-          if (sousTitre != null)
-            Text(sousTitre, style: TextStyle(color: isDark ? AppColors.texteSombreMoyen : AppColors.grisTexte)),
           const SizedBox(width: 4),
           Icon(Icons.chevron_right, color: isDark ? AppColors.texteSombreMoyen : AppColors.grisIcone, size: 18),
         ]),
@@ -54,9 +63,21 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _ouvrirLien(BuildContext context, String url) async {
+    var ouvert = false;
+    try {
+      ouvert = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!ouvert && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible d\'ouvrir le lien sur cet appareil')),
+      );
+    }
+  }
+
   void _partagerApplication() {
     Share.share(
-      'Utilisez l\'application Agridigitale pour rester informé en temps réel sur l\'information agricole !\n\nTéléchargez-la ici : https://play.google.com/store/apps/details?id=com.agridigitale',
+      'Utilisez l\'application Agridigitale pour rester informé en temps réel sur l\'information agricole !\n\nTéléchargez-la ici : ${AppConstants.urlPlayStore}',
       subject: 'Découvrez Agridigitale',
     );
   }
@@ -278,7 +299,7 @@ class SettingsScreen extends StatelessWidget {
             context,
             Icons.star_border,
             l.t('rate'),
-            onTap: () {},
+            onTap: () => _ouvrirLien(context, AppConstants.urlPlayStore),
           ),
           const Divider(height: 1),
 
@@ -313,10 +334,7 @@ class SettingsScreen extends StatelessWidget {
             Icons.privacy_tip_outlined,
             'Politique de confidentialité',
             sousTitre: 'Protection des données',
-            onTap: () => launchUrl(
-              Uri.parse('https://agridigitale.net/politique-de-confidentialite'),
-              mode: LaunchMode.externalApplication,
-            ),
+            onTap: () => _ouvrirLien(context, AppConstants.urlConfidentialite),
           ),
           const Divider(height: 1),
 
