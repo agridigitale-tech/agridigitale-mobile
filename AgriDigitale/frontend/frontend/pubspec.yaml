@@ -140,10 +140,12 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/images/app_icon.png"
+  # Icône du Nouvel An. Retour à l'icône normale : remettre assets/images/app_icon.png
+  # et assets/images/app_icon_foreground.png, puis `dart run flutter_launcher_icons`.
+  image_path: "assets/launcher/app_icon_2027.png"
   min_sdk_android: 21
   adaptive_icon_background: "#FFFFFF"
-  adaptive_icon_foreground: "assets/images/app_icon_foreground.png"
+  adaptive_icon_foreground: "assets/launcher/app_icon_2027_foreground.png"
   adaptive_icon_foreground_inset: 0
 
   # An image asset can refer to one or more resolution-specific "variants", see
