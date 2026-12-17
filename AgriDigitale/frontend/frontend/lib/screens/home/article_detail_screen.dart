@@ -1542,24 +1542,10 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.format_quote_rounded,
-                color: isDark ? AppColors.vertClair : AppColors.vertPrimaire,
-                size: 24,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'CITATION',
-                style: GoogleFonts.inter(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.2,
-                  color: isDark ? AppColors.vertClair : AppColors.vertPrimaire,
-                ),
-              ),
-            ],
+          Icon(
+            Icons.format_quote_rounded,
+            color: isDark ? AppColors.vertClair : AppColors.vertPrimaire,
+            size: 24,
           ),
           const SizedBox(height: 8),
           TexteRicheAvecLiens(
