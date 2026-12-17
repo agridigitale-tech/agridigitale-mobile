@@ -13,6 +13,13 @@ class AppLocalizations {
   static const Map<String, Map<String, String>> _traductions = {
     'fr': {
       'app_title': 'AgriDigitale',
+      'maj_disponible': 'Nouvelle version disponible',
+      'maj_telecharger': 'Mettre à jour',
+      'maj_plus_tard': 'Me rappeler plus tard',
+      'maj_telechargement': 'Téléchargement de la mise à jour',
+      'maj_prete': 'Mise à jour prête',
+      'maj_redemarrer': 'Redémarrer',
+      'maj_echec': 'La mise à jour a échoué. Réessayez.',
       'home': 'Accueil',
       'weather': 'Météo',
       'agdtv': 'AGDTV',
@@ -83,6 +90,13 @@ class AppLocalizations {
     },
     'en': {
       'app_title': 'AgriDigitale',
+      'maj_disponible': 'New version available',
+      'maj_telecharger': 'Update',
+      'maj_plus_tard': 'Remind me later',
+      'maj_telechargement': 'Downloading update',
+      'maj_prete': 'Update ready',
+      'maj_redemarrer': 'Restart',
+      'maj_echec': 'Update failed. Try again.',
       'home': 'Home',
       'weather': 'Weather',
       'agdtv': 'AGDTV',

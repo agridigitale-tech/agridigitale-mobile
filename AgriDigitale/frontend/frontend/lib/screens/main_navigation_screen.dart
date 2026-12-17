@@ -12,6 +12,7 @@ import 'quiz/quiz_welcome_screen.dart';
 import 'settings/settings_screen.dart';
 import 'admin/admin_screen.dart';
 import '../widgets/banner_carousel.dart';
+import '../widgets/bandeau_mise_a_jour.dart';
 import '../providers/auth_provider.dart';
 import '../core/design/app_colors.dart';
 import '../core/app_localizations.dart';
@@ -129,6 +130,7 @@ class MainNavigationScreenState extends State<MainNavigationScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const BandeauMiseAJour(),
               if (auth.estAdmin)
                 InkWell(
                   onTap: () async {

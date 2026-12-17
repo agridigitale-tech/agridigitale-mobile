@@ -12,12 +12,21 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.google.android.play.core.appupdate.AppUpdateManager
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.InstallStateUpdatedListener
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var demandePosition: MethodChannel.Result? = null
+    private var miseAJour: AppUpdateManager? = null
+    private var ecouteurMiseAJour: InstallStateUpdatedListener? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -52,6 +61,79 @@ class MainActivity : FlutterActivity() {
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), CODE_POSITION)
                 }
             }
+
+        configurerMiseAJour(flutterEngine)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        ecouteurMiseAJour?.let { miseAJour?.unregisterListener(it) }
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    // Mise à jour dans l'app par Google Play (mode flexible).
+    // App installée hors Play Store : Google Play renvoie une erreur, le bandeau reste caché.
+    private fun configurerMiseAJour(flutterEngine: FlutterEngine) {
+        val gestionnaire = AppUpdateManagerFactory.create(applicationContext)
+        val canal = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agridigitale/mise_a_jour")
+        val ecouteur = InstallStateUpdatedListener { e ->
+            etatInstallation(e.installStatus())?.let {
+                canal.invokeMethod("etat", mapOf(
+                    "etat" to it,
+                    "recus" to e.bytesDownloaded(),
+                    "total" to e.totalBytesToDownload(),
+                ))
+            }
+        }
+        gestionnaire.registerListener(ecouteur)
+        miseAJour = gestionnaire
+        ecouteurMiseAJour = ecouteur
+
+        canal.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "verifier" -> gestionnaire.appUpdateInfo
+                    .addOnSuccessListener { info ->
+                        val enCours = etatInstallation(info.installStatus())
+                            ?.takeIf { it == "telechargement" || it == "telechargee" }
+                        val disponible = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE &&
+                            info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+                        val etat = enCours ?: if (disponible) "disponible" else null
+                        result.success(etat?.let {
+                            mapOf(
+                                "etat" to it,
+                                "recus" to info.bytesDownloaded(),
+                                "total" to info.totalBytesToDownload(),
+                            )
+                        })
+                    }
+                    .addOnFailureListener { result.success(null) }
+                // Un AppUpdateInfo ne sert qu'une fois : on en redemande un à chaque clic.
+                "telecharger" -> gestionnaire.appUpdateInfo
+                    .addOnSuccessListener { info ->
+                        if (!info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
+                            result.success(false)
+                        } else {
+                            gestionnaire.startUpdateFlow(
+                                info, this, AppUpdateOptions.defaultOptions(AppUpdateType.FLEXIBLE)
+                            )
+                                .addOnSuccessListener { code -> result.success(code == RESULT_OK) }
+                                .addOnFailureListener { result.error("echec", it.message, null) }
+                        }
+                    }
+                    .addOnFailureListener { result.error("echec", it.message, null) }
+                "installer" -> gestionnaire.completeUpdate()
+                    .addOnSuccessListener { result.success(null) }
+                    .addOnFailureListener { result.error("echec", it.message, null) }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun etatInstallation(statut: Int): String? = when (statut) {
+        InstallStatus.PENDING, InstallStatus.DOWNLOADING -> "telechargement"
+        InstallStatus.DOWNLOADED -> "telechargee"
+        InstallStatus.FAILED -> "echec"
+        InstallStatus.CANCELED -> "disponible"
+        else -> null
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
