@@ -3,7 +3,6 @@
 // le bouton flottant discret en bas à gauche, la traduction en anglais,
 // les réseaux sociaux, les commentaires et les articles similaires.
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
@@ -16,8 +15,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 import '../../services/article_service.dart';
@@ -30,6 +27,7 @@ import '../../providers/language_provider.dart';
 import '../../widgets/auth_gate.dart';
 import '../../core/design/app_colors.dart';
 import '../../core/api_client.dart';
+import '../../core/constants.dart';
 import '../../core/db_helper.dart';
 import '../request/request_screen.dart';
 
@@ -2000,31 +1998,19 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
     );
   }
 
-  // ── Partage d'article avec miniature photo ──
+  // ── Partage d'article : lien seul vers la page /partage du serveur, qui sert
+  // les balises og: avec une image compressée (carte d'aperçu WhatsApp) puis
+  // redirige vers l'article du site
   Future<void> _partagerArticle(Article article) async {
     final lien = article.lienSource.isNotEmpty
         ? article.lienSource
-        : 'https://agridigitale.net';
-    final texte = '${article.titre}\n\n$lien\n\nRetrouvez toute l\'actualité agricole sur AgriDigitale.';
-
-    String? cheminImageLocale;
-    if (article.image != null && article.image!.trim().isNotEmpty) {
-      try {
-        final urlImage = _normaliserUrlImage(article.image!);
-        final rep = await http.get(Uri.parse(urlImage)).timeout(const Duration(seconds: 4));
-        if (rep.statusCode == 200 && rep.bodyBytes.isNotEmpty) {
-          final tempDir = await getTemporaryDirectory();
-          final ext = urlImage.contains('.png') ? 'png' : (urlImage.contains('.webp') ? 'webp' : 'jpg');
-          final idPropre = article.id.isNotEmpty
-              ? article.id.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')
-              : DateTime.now().millisecondsSinceEpoch.toString();
-          final fichier = File('${tempDir.path}/agridigitale_partage_$idPropre.$ext');
-          await fichier.writeAsBytes(rep.bodyBytes);
-          cheminImageLocale = fichier.path;
-        }
-      } catch (e) {
-        debugPrint('[Partage] Erreur téléchargement image : $e');
-      }
+        : 'https://www.agridigitale.net';
+    final texte = article.id.isNotEmpty
+        ? '${AppConstants.serverOrigin}/partage/${article.id}'
+        : lien;
+    // Préchauffe la miniature : elle est en cache quand WhatsApp la demande
+    if (article.id.isNotEmpty) {
+      ApiClient().dio.head('$texte/image.jpg').ignore();
     }
 
     if (!mounted) return;
@@ -2125,18 +2111,10 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
                   couleur: const Color(0xFF25D366),
                   onTap: () async {
                     Navigator.pop(ctx);
-                    if (cheminImageLocale != null && File(cheminImageLocale).existsSync()) {
-                      await Share.shareXFiles(
-                        [XFile(cheminImageLocale)],
-                        text: texte,
-                        subject: article.titre,
-                      );
-                    } else {
-                      launchUrl(
-                        Uri.parse('https://wa.me/?text=${Uri.encodeComponent(texte)}'),
-                        mode: LaunchMode.externalApplication,
-                      );
-                    }
+                    launchUrl(
+                      Uri.parse('https://wa.me/?text=${Uri.encodeComponent(texte)}'),
+                      mode: LaunchMode.externalApplication,
+                    );
                   },
                 ),
                 _boutonPartage(
@@ -2146,7 +2124,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
                   onTap: () {
                     Navigator.pop(ctx);
                     launchUrl(
-                      Uri.parse('https://www.facebook.com/sharer/sharer.php?u=${Uri.encodeComponent(lien)}'),
+                      Uri.parse('https://www.facebook.com/sharer/sharer.php?u=${Uri.encodeComponent(texte)}'),
                       mode: LaunchMode.externalApplication,
                     );
                   },
@@ -2181,15 +2159,7 @@ class _ArticleDetailScreenState extends State<ArticleDetailScreen> {
                   couleur: AppColors.vertPrimaire,
                   onTap: () async {
                     Navigator.pop(ctx);
-                    if (cheminImageLocale != null && File(cheminImageLocale).existsSync()) {
-                      await Share.shareXFiles(
-                        [XFile(cheminImageLocale)],
-                        text: texte,
-                        subject: article.titre,
-                      );
-                    } else {
-                      await Share.share(texte, subject: article.titre);
-                    }
+                    await Share.share(texte, subject: article.titre);
                   },
                 ),
               ],
