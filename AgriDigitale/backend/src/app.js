@@ -141,6 +141,9 @@ app.get('/uploads/:fichier', async (req, res, next) => {
   }
 });
 
+// Page de partage d'article (aperçu WhatsApp/Facebook avec image compressée)
+app.use('/partage', require('./routes/partage.routes'));
+
 app.use(errorHandler); // toujours en dernier
 
 module.exports = app;
